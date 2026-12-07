@@ -21,6 +21,10 @@ import { makeAwaitRegionOperation } from "./Operations.ts";
  * {@link GlobalAddress} — that is a different API surface
  * (`globalAddresses` vs regional `addresses`).
  *
+ * A reserved **external** address (`addressType=EXTERNAL`, no
+ * `subnetwork`) is the other supported shape — e.g. the fixed source IP
+ * of a Cloud NAT gateway ({@link Router} `nats[].natIps`).
+ *
  * Adoption uses the labels field (Address carries `labels` +
  * `labelFingerprint`).
  *
@@ -32,6 +36,17 @@ import { makeAwaitRegionOperation } from "./Operations.ts";
  *   region: "europe-west1",
  *   subnetwork: pscSubnet.selfLink,
  *   address: "10.0.16.5",
+ * });
+ * ```
+ *
+ * @section Reserving a static external IP
+ * @example Standard-tier external address for a Cloud NAT gateway
+ * ```typescript
+ * const natIp = yield* GCP.Address("EgressNatIp", {
+ *   project: hostProject.projectId,
+ *   region: "europe-west4",
+ *   addressType: "EXTERNAL",
+ *   networkTier: "STANDARD",
  * });
  * ```
  */
@@ -60,10 +75,17 @@ export type AddressProps = {
   /**
    * URL of the subnetwork the address is allocated from. Pass
    * `subnet.selfLink` from a `GCP.Subnetwork` to make alchemy sequence
-   * the address after the subnet. Required for INTERNAL addresses.
+   * the address after the subnet. Required for INTERNAL addresses;
+   * omit for an EXTERNAL IPv4 address. Immutable — replace.
+   */
+  subnetwork?: string;
+  /**
+   * Network Service Tier of an EXTERNAL address. Omitted means the
+   * project's default tier. Every address assigned to one Cloud NAT
+   * gateway must share a tier. Not applicable to INTERNAL addresses.
    * Immutable — replace.
    */
-  subnetwork: string;
+  networkTier?: "PREMIUM" | "STANDARD";
   /**
    * Explicit IP to reserve inside the subnet's range. If omitted, GCP
    * picks one. Immutable — replace.
@@ -96,6 +118,8 @@ export type AddressAttributes = {
   purpose: string | undefined;
   /** Subnetwork URL. */
   subnetwork: string | undefined;
+  /** Network Service Tier (`PREMIUM` / `STANDARD`); set by GCP for external addresses. */
+  networkTier: string | undefined;
   /** Status: `RESERVING`, `RESERVED`, `IN_USE`. */
   status: string | undefined;
   /** Labels currently set, including the alchemy internals. */
@@ -111,7 +135,7 @@ export type Address = Resource<
 >;
 export const Address = Resource<Address>("GCP.Address");
 
-const toAddressAttributes = (
+export const toAddressAttributes = (
   a: compute.Address,
   parent: { project: string; region: string },
 ): AddressAttributes => ({
@@ -124,8 +148,40 @@ const toAddressAttributes = (
   addressType: a.addressType,
   purpose: a.purpose,
   subnetwork: a.subnetwork,
+  networkTier: a.networkTier,
   status: a.status,
   labels: normalizeStringMap(a.labels) ?? {},
+});
+
+/** Reject shapes GCP would refuse, before any API call. */
+export const validateAddressProps = (news: AddressProps): string | undefined => {
+  const type = news.addressType ?? "INTERNAL";
+  if (type === "INTERNAL" && !news.subnetwork) {
+    return "Address: subnetwork is required for an INTERNAL address";
+  }
+  if (type === "INTERNAL" && news.networkTier) {
+    return "Address: networkTier applies only to EXTERNAL addresses";
+  }
+  if (type === "EXTERNAL" && news.purpose) {
+    return "Address: purpose applies only to INTERNAL addresses";
+  }
+  return undefined;
+};
+
+/** Create payload, shared with unit tests to verify the internal/external shapes. */
+export const toAddressCreateBody = (
+  news: AddressProps,
+  name: string,
+  labels: Record<string, string>,
+): compute.Address => ({
+  name,
+  ...(news.description ? { description: news.description } : {}),
+  addressType: news.addressType ?? "INTERNAL",
+  ...(news.purpose ? { purpose: news.purpose } : {}),
+  ...(news.subnetwork ? { subnetwork: news.subnetwork } : {}),
+  ...(news.networkTier ? { networkTier: news.networkTier } : {}),
+  ...(news.address ? { address: news.address } : {}),
+  labels,
 });
 
 export const AddressProvider = () =>
@@ -185,6 +241,7 @@ export const AddressProvider = () =>
               "addressType",
               "purpose",
               "subnetwork",
+              "networkTier",
               "address",
             ])
           ) {
@@ -193,6 +250,8 @@ export const AddressProvider = () =>
           return undefined;
         }),
         reconcile: Effect.fn(function* ({ id, news, session }) {
+          const invalid = validateAddressProps(news);
+          if (invalid) return yield* Effect.fail(new Error(invalid));
           const internalLabels = yield* gcpInternalLabels(id);
           const desiredName =
             news.name ??
@@ -205,15 +264,7 @@ export const AddressProvider = () =>
           let observed = yield* observe(news.project, news.region, desiredName);
 
           if (!observed) {
-            const body: compute.Address = {
-              name: desiredName,
-              ...(news.description ? { description: news.description } : {}),
-              addressType: news.addressType ?? "INTERNAL",
-              ...(news.purpose ? { purpose: news.purpose } : {}),
-              subnetwork: news.subnetwork,
-              ...(news.address ? { address: news.address } : {}),
-              labels: desiredLabels,
-            };
+            const body = toAddressCreateBody(news, desiredName, desiredLabels);
             const op = yield* insertAddresses({
               project: news.project,
               region: news.region,
@@ -266,10 +317,10 @@ export const AddressProvider = () =>
           yield* deletion.pipe(
             Effect.catchTag("NotFound", () => Effect.void),
             // 400 "is being used by ..." comes back while a forwarding
-            // rule still references the address. The rule must be
-            // deleted first (alchemy's dep order handles this when the
-            // rule consumes `address.selfLink`); surface the error
-            // rather than silently swallowing.
+            // rule or Cloud NAT gateway still references the address.
+            // That consumer must go first (alchemy's dep order handles
+            // this when it consumes `address.selfLink`); surface the
+            // error rather than silently swallowing.
           );
         }),
         read: Effect.fn(function* ({ id, output, olds }) {

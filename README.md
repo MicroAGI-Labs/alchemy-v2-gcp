@@ -100,13 +100,15 @@ Long-running operations (`createProjects`, `patchProjects`, GKE cluster ops, Clo
 
 ### Compute
 - **`GCP.Cluster`** — Standard GKE cluster.
-- **`GCP.NodePool`** — node pool attached to a cluster, including accelerator (GPU) configurations.
+- **`GCP.NodePool`** — node pool attached to a cluster, including accelerator (GPU) configurations and private-node pools.
 
 ### Networking
 - **`GCP.Network`** — VPC network.
 - **`GCP.Subnetwork`** — VPC subnetwork.
 - **`GCP.PsaConnection`** — Private Service Access peering for Google managed services.
 - **`GCP.GlobalAddress`** — global IP address (typically used to reserve a PSA range).
+- **`GCP.Address`** — regional address: an internal PSC endpoint IP, or a reserved external IP (Standard or Premium tier).
+- **`GCP.Router`** — Cloud Router hosting Public Cloud NAT gateways, for fixed-IP egress from VMs and GKE nodes without external IPs.
 - **`GCP.SharedVpcHost`** / **`GCP.SharedVpcServiceProject`** — Shared VPC enable/attach.
 
 ### Serverless (Cloud Run v2)

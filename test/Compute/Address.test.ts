@@ -1,0 +1,48 @@
+import { describe, expect, test } from "bun:test";
+import {
+  toAddressAttributes, toAddressCreateBody, validateAddressProps,
+  type AddressProps,
+} from "../../src/Compute/Address.ts";
+
+const internal: AddressProps = {
+  project: "host", region: "europe-west1",
+  subnetwork: "projects/host/regions/europe-west1/subnetworks/psc",
+  address: "10.0.16.5",
+};
+const external: AddressProps = {
+  project: "host", region: "europe-west4",
+  addressType: "EXTERNAL", networkTier: "STANDARD",
+};
+
+describe("Address shapes", () => {
+  test("an internal address keeps its existing payload", () => {
+    expect(validateAddressProps(internal)).toBeUndefined();
+    expect(toAddressCreateBody(internal, "psc-ip", { alchemy_id: "a" })).toEqual({
+      name: "psc-ip", addressType: "INTERNAL", subnetwork: internal.subnetwork,
+      address: "10.0.16.5", labels: { alchemy_id: "a" },
+    });
+  });
+
+  test("an external address carries a tier and no subnetwork", () => {
+    expect(validateAddressProps(external)).toBeUndefined();
+    const body = toAddressCreateBody(external, "egress", {});
+    expect(body).toEqual({ name: "egress", addressType: "EXTERNAL", networkTier: "STANDARD", labels: {} });
+    expect(body).not.toHaveProperty("subnetwork");
+    // The tier is optional: omitted means the project default.
+    expect(toAddressCreateBody({ ...external, networkTier: undefined }, "egress", {})).not.toHaveProperty("networkTier");
+  });
+
+  test("rejects shapes GCP would refuse", () => {
+    expect(validateAddressProps({ project: "p", region: "r" })).toContain("subnetwork is required");
+    expect(validateAddressProps({ ...internal, networkTier: "STANDARD" })).toContain("networkTier");
+    expect(validateAddressProps({ ...external, purpose: "GCE_ENDPOINT" })).toContain("purpose");
+  });
+
+  test("attributes surface the observed tier", () => {
+    const attrs = toAddressAttributes(
+      { name: "egress", address: "34.1.2.3", addressType: "EXTERNAL", networkTier: "STANDARD", status: "RESERVED" },
+      { project: "host", region: "europe-west4" },
+    );
+    expect(attrs).toMatchObject({ address: "34.1.2.3", networkTier: "STANDARD", subnetwork: undefined, labels: {} });
+  });
+});

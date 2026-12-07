@@ -188,10 +188,22 @@ const ADDRESS_IMMUTABLE = [
 export const diffAddress = Effect.fn(function* (
   olds: Partial<AddressProps>,
   news: AddressProps,
+  output?: Partial<AddressAttributes>,
 ) {
-  if (somePropsAreDifferent(olds as AddressProps, news, ["project", "region", "name"])) {
-    return { action: "replace" } as const;
-  }
+  // The physical name is what `output` records. Pinning a generated name
+  // (`name: <the live name>`) changes the props but not the address, and
+  // must not be planned as a replacement of the address by itself.
+  const priorName = output?.name || olds.name;
+  const sameAddress =
+    (olds.project === undefined || olds.project === news.project) &&
+    (olds.region === undefined || olds.region === news.region) &&
+    (news.name !== undefined
+      ? priorName === undefined || priorName === news.name
+      : olds.name === undefined);
+  if (!sameAddress) return { action: "replace" } as const;
+  // No old declaration (first create, or state recovered without props):
+  // there is nothing to compare, and `reconcile` checks the live address.
+  if (olds.project === undefined) return undefined;
   if (!somePropsAreDifferent(olds as AddressProps, news, [...ADDRESS_IMMUTABLE])) {
     return undefined;
   }
@@ -288,9 +300,9 @@ export const AddressProvider = () =>
         nuke: { skip: true },
         list: () => Effect.succeed([]),
         stables: ["name", "project", "region", "selfLink", "id", "address"],
-        diff: Effect.fn(function* ({ news, olds = {} }) {
+        diff: Effect.fn(function* ({ news, olds = {}, output }) {
           if (!isResolved(news)) return undefined;
-          return yield* diffAddress(olds, news);
+          return yield* diffAddress(olds, news, output);
         }),
         reconcile: Effect.fn(function* ({ id, news, session }) {
           const invalid = validateAddressProps(news);

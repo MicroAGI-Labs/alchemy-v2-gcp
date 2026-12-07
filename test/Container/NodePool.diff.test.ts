@@ -94,6 +94,11 @@ describe("NodePool accelerator topology", () => {
     const publicLive = toNodePoolAttributes({ name: "egress", networkConfig: {} }, parent);
     expect(privateLive.networkConfig).toEqual({ enablePrivateNodes: true });
     expect(publicLive.networkConfig).toEqual({ enablePrivateNodes: false });
+    // Recorded even when GKE returns no networkConfig at all, so freshly
+    // written state never looks like pre-0.15 state with unknown visibility.
+    const sparseLive = toNodePoolAttributes({ name: "egress" }, parent);
+    expect(sparseLive.networkConfig).toEqual({ enablePrivateNodes: false });
+    expect(nodePoolTopologyDrift(sparseLive, priv)).toEqual(["networkConfig.enablePrivateNodes"]);
     expect(nodePoolTopologyDrift(privateLive, priv)).toEqual([]);
     expect(nodePoolTopologyDrift(publicLive, priv)).toEqual(["networkConfig.enablePrivateNodes"]);
     expect(nodePoolTopologyDrift(privateLive, { ...ordinary, networkConfig: { enablePrivateNodes: false } })).toEqual(["networkConfig.enablePrivateNodes"]);

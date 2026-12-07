@@ -163,6 +163,23 @@ describe("Router replacement guard", () => {
     expect(await Effect.runPromise(diffRouter({ ...desired, name: undefined }, { ...desired, name: undefined, network: other }))).toEqual({ action: "replace" });
   });
 
+  test("pinning a generated name to the live name is not a replacement", async () => {
+    // Props go from no name to `name: <physical name>`; the router is the same.
+    const generated = { ...desired, name: undefined };
+    const live = { name: "egress-router", network: `${api}${desired.network}` };
+    expect(await Effect.runPromise(diffRouter(generated, desired, live))).toBeUndefined();
+    // Pinning to a different name really is another router.
+    expect(await Effect.runPromise(diffRouter(generated, { ...desired, name: "something-else" }, live))).toEqual({ action: "replace" });
+    // Un-pinning generates a new name, so that replaces too.
+    expect(await Effect.runPromise(diffRouter(desired, generated, live))).toEqual({ action: "replace" });
+    // The network guard still applies while pinning.
+    await expect(Effect.runPromise(diffRouter(generated, { ...desired, network: other }, live))).rejects.toThrow("Choose a new router name");
+    // Recovered state with no old props still knows the live network.
+    await expect(Effect.runPromise(diffRouter({}, { ...desired, network: other }, live))).rejects.toThrow("Choose a new router name");
+    // No prior state at all: nothing to compare, the engine creates.
+    expect(await Effect.runPromise(diffRouter({}, desired))).toBeUndefined();
+  });
+
   test("moving a fixed-name router to another network is refused", async () => {
     // A same-name replace would reuse the live router and then delete it.
     await expect(Effect.runPromise(diffRouter(desired, { ...desired, network: other }))).rejects.toThrow("Choose a new router name");

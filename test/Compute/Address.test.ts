@@ -52,6 +52,16 @@ describe("Address shapes", () => {
     expect(await Effect.runPromise(diffAddress(external, { ...external, networkTier: "PREMIUM" }))).toEqual({ action: "replace" });
   });
 
+  test("pinning a generated name to the live name is not a replacement", async () => {
+    const live = { name: "egress" };
+    const pinned: AddressProps = { ...external, name: "egress" };
+    expect(await Effect.runPromise(diffAddress(external, pinned, live))).toBeUndefined();
+    expect(await Effect.runPromise(diffAddress(external, { ...external, name: "other" }, live))).toEqual({ action: "replace" });
+    expect(await Effect.runPromise(diffAddress(pinned, external, live))).toEqual({ action: "replace" });
+    await expect(Effect.runPromise(diffAddress(external, { ...pinned, networkTier: "PREMIUM" }, live))).rejects.toThrow("Choose a new address name");
+    expect(await Effect.runPromise(diffAddress({}, pinned))).toBeUndefined();
+  });
+
   test("an existing address with another type or tier cannot be adopted", () => {
     expect(addressIncompatibility({ addressType: "EXTERNAL", networkTier: "STANDARD" }, external)).toBeUndefined();
     expect(addressIncompatibility({ addressType: "EXTERNAL", networkTier: "PREMIUM" }, external)).toContain("networkTier is PREMIUM");

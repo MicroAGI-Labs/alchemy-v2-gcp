@@ -511,16 +511,10 @@ export const toNodePoolAttributes = (
   instanceGroupUrls: pool.instanceGroupUrls ?? [],
   ...(pool.config ? { config: { reservationAffinity: pool.config.reservationAffinity } } : {}),
   ...(pool.placementPolicy ? { placementPolicy: pool.placementPolicy } : {}),
-  ...(pool.networkConfig ? {
-    networkConfig: {
-      ...(pool.networkConfig.subnetwork ? { subnetwork: pool.networkConfig.subnetwork } : {}),
-      ...(pool.networkConfig.acceleratorNetworkProfile ? { acceleratorNetworkProfile: pool.networkConfig.acceleratorNetworkProfile } : {}),
-      ...(pool.networkConfig.additionalNodeNetworkConfigs ? { additionalNodeNetworkConfigs: pool.networkConfig.additionalNodeNetworkConfigs } : {}),
-      // The API omits a false value. Record it explicitly so an absent
-      // attribute can only mean state from before this field existed.
-      enablePrivateNodes: pool.networkConfig.enablePrivateNodes ?? false,
-    },
-  } : {}),
+  // Always present, even when GKE returns no networkConfig at all: the API
+  // omits a false `enablePrivateNodes`, and recording it explicitly means an
+  // absent attribute can only be state from before this field existed.
+  networkConfig: liveNodePoolTopology(pool).networkConfig,
 });
 
 const normalizedPlacement = (policy: { type?: string; policyName?: string } | undefined) => ({

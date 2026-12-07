@@ -1,7 +1,7 @@
 import * as compute from "@distilled.cloud/gcp/compute_v1";
 import { Resource } from "alchemy";
 import { Unowned } from "alchemy/AdoptPolicy";
-import { deepEqual, isResolved, somePropsAreDifferent } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
@@ -321,11 +321,21 @@ export const validateRouterNats = (
 export const diffRouter = Effect.fn(function* (
   olds: Partial<RouterProps>,
   news: RouterProps,
+  output?: Partial<RouterAttributes>,
 ) {
-  if (somePropsAreDifferent(olds as RouterProps, news, ["project", "region", "name"])) {
-    return { action: "replace" } as const;
-  }
-  if (olds.network === undefined || resourcePath(olds.network) === resourcePath(news.network)) {
+  // The physical name is what `output` records. Pinning a generated name
+  // (`name: <the live name>`) changes the props but not the router, and
+  // must not be planned as a replacement of the router by itself.
+  const priorName = output?.name || olds.name;
+  const sameRouter =
+    (olds.project === undefined || olds.project === news.project) &&
+    (olds.region === undefined || olds.region === news.region) &&
+    (news.name !== undefined
+      ? priorName === undefined || priorName === news.name
+      : olds.name === undefined);
+  if (!sameRouter) return { action: "replace" } as const;
+  const priorNetwork = olds.network ?? output?.network;
+  if (!priorNetwork || resourcePath(priorNetwork) === resourcePath(news.network)) {
     return undefined;
   }
   if (news.name !== undefined) {
@@ -363,9 +373,9 @@ export const RouterProvider = () =>
         nuke: { skip: true },
         list: () => Effect.succeed([]),
         stables: ["name", "project", "region", "selfLink", "id", "network"],
-        diff: Effect.fn(function* ({ news, olds = {} }) {
+        diff: Effect.fn(function* ({ news, olds = {}, output }) {
           if (!isResolved(news)) return undefined;
-          return yield* diffRouter(olds, news);
+          return yield* diffRouter(olds, news, output);
         }),
         reconcile: Effect.fn(function* ({ id, news, session }) {
           const invalid = validateRouterNats(news.nats);

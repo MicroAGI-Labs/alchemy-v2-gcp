@@ -26,6 +26,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   replacement would reuse the live resource unchanged and then delete it as
   the old generation. For `Address` this now also covers the existing
   immutable fields (`addressType`, `purpose`, `subnetwork`, `address`).
+  Pinning a generated name to the live physical name is recognised as the
+  same resource and is no longer planned as a replacement. `reconcile` also
+  rejects an existing resource found by name whose network, type or declared
+  tier does not match, before changing it.
 - `NodePool` `networkConfig.enablePrivateNodes`: nodes with internal IP
   addresses only, regardless of the cluster default. Set at create and
   treated as immutable, like the pool's other topology: GKE can flip it in

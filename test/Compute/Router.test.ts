@@ -143,6 +143,27 @@ describe("Router NAT validation", () => {
 
   test("rejects what GCP would refuse", () => {
     expect(validateRouterNats([nat, nat])).toContain("duplicate");
+    // No source range may be served twice, whichever way it is spelled.
+    const full = `https://www.googleapis.com/compute/v1/${subnet}`;
+    const onSubnet = (name: string, s: NonNullable<RouterNatProps["subnetworks"]>[number]): RouterNatProps => ({ name, subnetworks: [s] });
+    const primary = { name: subnet, sourceIpRangesToNat: ["PRIMARY_IP_RANGE" as const] };
+    const pods = { name: full, sourceIpRangesToNat: ["LIST_OF_SECONDARY_IP_RANGES" as const], secondaryIpRangeNames: ["pods"] };
+    expect(validateRouterNats([onSubnet("a", primary), onSubnet("b", { ...primary, name: full })])).toContain("cannot overlap");
+    expect(validateRouterNats([onSubnet("a", { name: subnet }), onSubnet("b", pods)])).toContain("cannot overlap");
+    expect(validateRouterNats([onSubnet("a", pods), onSubnet("b", { name: subnet })])).toContain("cannot overlap");
+    expect(validateRouterNats([onSubnet("a", pods), onSubnet("b", { ...pods, secondaryIpRangeNames: ["svc", "pods"] })])).toContain("cannot overlap");
+    expect(validateRouterNats([{ name: "a", subnetworks: [primary, primary] }])).toContain("more than once");
+    // Disjoint ranges of one subnet may be split across gateways.
+    expect(validateRouterNats([onSubnet("a", primary), onSubnet("b", pods)])).toBeUndefined();
+    // Dynamic allocation needs power-of-two limits with min below max.
+    const dynamic = { ...nat, enableDynamicPortAllocation: true };
+    expect(validateRouterNats([dynamic])).toBeUndefined();
+    expect(validateRouterNats([{ ...dynamic, minPortsPerVm: 32, maxPortsPerVm: 1024 }])).toBeUndefined();
+    expect(validateRouterNats([{ ...dynamic, minPortsPerVm: 48 }])).toContain("power-of-two");
+    expect(validateRouterNats([{ ...dynamic, minPortsPerVm: 16 }])).toContain("power-of-two");
+    expect(validateRouterNats([{ ...dynamic, minPortsPerVm: 1024, maxPortsPerVm: 512 }])).toContain("power-of-two");
+    expect(validateRouterNats([{ ...dynamic, minPortsPerVm: 64, maxPortsPerVm: 64 }])).toContain("power-of-two");
+    expect(validateRouterNats([{ ...dynamic, maxPortsPerVm: 131072 }])).toContain("power-of-two");
     // A catch-all gateway already serves the other gateway's ranges.
     expect(validateRouterNats([nat, { name: "all" }])).toContain("cannot be combined");
     expect(validateRouterNats([{ name: "all" }, { name: "all-2" }])).toContain("cannot be combined");

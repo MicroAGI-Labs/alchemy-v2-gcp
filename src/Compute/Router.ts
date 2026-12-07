@@ -292,9 +292,20 @@ export const validateRouterNats = (
   if (catchAll && (nats ?? []).length > 1) {
     return `Router: NAT "${catchAll.name}" lists no subnetworks, so it serves all of them and cannot be combined with another NAT gateway`;
   }
+  // Source ranges already claimed, per subnet: "*" for all ranges, "primary",
+  // or "secondary:<name>". No range may be served by two gateways.
+  const claimed = new Map<string, Map<string, string>>();
   for (const nat of nats ?? []) {
     if (names.has(nat.name)) return `Router: duplicate NAT gateway name "${nat.name}"`;
     names.add(nat.name);
+    if (nat.enableDynamicPortAllocation) {
+      const min = nat.minPortsPerVm ?? 64;
+      const max = nat.maxPortsPerVm ?? 65536;
+      const powerOfTwo = (n: number) => Number.isInteger(n) && n > 0 && (n & (n - 1)) === 0;
+      if (!powerOfTwo(min) || !powerOfTwo(max) || min < 32 || max > 65536 || min >= max) {
+        return `Router: NAT "${nat.name}" with dynamic port allocation needs power-of-two port limits with 32 <= minPortsPerVm < maxPortsPerVm <= 65536 (got ${min} and ${max})`;
+      }
+    }
     if (nat.enableDynamicPortAllocation && nat.enableEndpointIndependentMapping) {
       return `Router: NAT "${nat.name}" cannot combine dynamic port allocation with endpoint-independent mapping`;
     }
@@ -310,6 +321,24 @@ export const validateRouterNats = (
       }
       if (ranges.length > 1 && (ranges.length !== 2 || !listsSecondary || !ranges.includes("PRIMARY_IP_RANGE"))) {
         return `Router: NAT "${nat.name}" may combine only PRIMARY_IP_RANGE with LIST_OF_SECONDARY_IP_RANGES`;
+      }
+      const wanted = ranges.flatMap((range) =>
+        range === "ALL_IP_RANGES" ? ["*"]
+        : range === "PRIMARY_IP_RANGE" ? ["primary"]
+        : (subnet.secondaryIpRangeNames ?? []).map((name) => `secondary:${name}`));
+      const key = resourcePath(subnet.name);
+      const owners = claimed.get(key) ?? new Map<string, string>();
+      claimed.set(key, owners);
+      for (const range of wanted) {
+        const owner = range === "*"
+          ? [...owners.values()][0]
+          : owners.get(range) ?? owners.get("*");
+        if (owner !== undefined) {
+          return owner === nat.name
+            ? `Router: NAT "${nat.name}" lists the same range of ${key} more than once`
+            : `Router: NAT "${nat.name}" and NAT "${owner}" both serve a range of ${key}; source ranges cannot overlap`;
+        }
+        owners.set(range, nat.name);
       }
     }
   }

@@ -254,6 +254,18 @@ describe("Router HTTP lifecycle", () => {
       expect(requests.at(-2)?.body?.description).toBe("[alchemy:app=router-test,stage=test,id=egress] fixed egress");
       expect(writes()).toEqual(["POST", "PATCH", "PATCH"]);
 
+      // A same-named router on another VPC is refused before any write.
+      const ours = live!.network;
+      live!.network = `${api}projects/host/global/networks/other`;
+      const beforeForeign = writes().length;
+      expect(String(yield* provider.reconcile({ ...input, news: grown, olds: undefined, output: undefined }).pipe(Effect.flip))).toContain("Choose a new router name");
+      expect(writes()).toHaveLength(beforeForeign);
+      // The full-URL form of the declared network is the same network.
+      live!.network = `${api}${desired.network}`;
+      expect((yield* provider.reconcile({ ...input, news: grown, olds: desired, output: updated })).name).toBe("egress-router");
+      expect(writes()).toHaveLength(beforeForeign);
+      live!.network = ours;
+
       // Invalid declarations fail before any API call.
       const before = requests.length;
       expect(String(yield* provider.reconcile({ ...input, news: { ...desired, nats: [nat, nat] } }).pipe(Effect.flip))).toContain("duplicate");

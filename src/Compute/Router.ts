@@ -407,6 +407,17 @@ export const RouterProvider = () =>
             });
           }
 
+          // A router found by name (adoption, or a create that lost a race)
+          // may sit on another VPC. Its network cannot be changed, and
+          // patching gateways onto the wrong network would report success
+          // while serving nothing we meant. Fail before any mutation.
+          if (resourcePath(observed.network) !== resourcePath(news.network)) {
+            return yield* Effect.fail(new Error(
+              `Router ${desiredName}: existing router is on network ${observed.network ?? "(none)"}, not ${news.network}. ` +
+              "Choose a new router name instead of reusing the existing router.",
+            ));
+          }
+
           // 3. Sync — description and the gateway list are PATCHable.
           //    Diff against OBSERVED state (cloud is authoritative).
           if (

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  NodePool, NodePoolProvider, diffNodePoolTopology, nodePoolSizeNeedsSync, nodePoolUpgradeSettingsMatch,
+  NodePool, NodePoolProvider, diffNodePoolTopology, liveNodePoolTopology, nodePoolSizeNeedsSync, nodePoolUpgradeSettingsMatch,
   nodePoolTopologyDrift, toNodePoolAttributes, toNodePoolCreateBody,
   type NodePoolProps,
 } from "../../src/Container/NodePool.ts";
@@ -119,6 +119,13 @@ describe("NodePool accelerator topology", () => {
     expect(nodePoolTopologyDrift(legacy, priv)).toEqual([]);
     expect(await Effect.runPromise(diffNodePoolTopology(ordinary, priv, legacy))).toBeUndefined();
     expect(await Effect.runPromise(diffNodePoolTopology(ordinary, priv, { ...privateLive, networkConfig: undefined }))).toBeUndefined();
+    // A FRESH GKE response is different: there an omitted flag is a fact.
+    // A public pool reached by adoption or from legacy state must fail the
+    // pre-mutation check in reconcile instead of passing as "unknown".
+    expect(nodePoolTopologyDrift(liveNodePoolTopology({ name: "egress", networkConfig: {} }), priv)).toEqual(["networkConfig.enablePrivateNodes"]);
+    expect(nodePoolTopologyDrift(liveNodePoolTopology({ name: "egress" }), priv)).toEqual(["networkConfig.enablePrivateNodes"]);
+    expect(nodePoolTopologyDrift(liveNodePoolTopology({ name: "egress", networkConfig: { enablePrivateNodes: true } }), priv)).toEqual([]);
+    expect(nodePoolTopologyDrift(liveNodePoolTopology({ name: "egress" }), ordinary)).toEqual([]);
     // With no output at all (interrupted create) the declarations decide.
     await expect(Effect.runPromise(diffNodePoolTopology(ordinary, priv))).rejects.toThrow("Choose a new pool name");
     // A live pool that already matches the new declaration is not a topology

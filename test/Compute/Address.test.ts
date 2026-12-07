@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import {
-  diffAddress, toAddressAttributes, toAddressCreateBody, validateAddressProps,
+  addressIncompatibility, diffAddress, toAddressAttributes, toAddressCreateBody, validateAddressProps,
   type AddressProps,
 } from "../../src/Compute/Address.ts";
 
@@ -50,6 +50,18 @@ describe("Address shapes", () => {
     expect(await Effect.runPromise(diffAddress(named, { ...named, name: "egress-premium", networkTier: "PREMIUM" }))).toEqual({ action: "replace" });
     expect(await Effect.runPromise(diffAddress(named, { ...named, region: "europe-west1" }))).toEqual({ action: "replace" });
     expect(await Effect.runPromise(diffAddress(external, { ...external, networkTier: "PREMIUM" }))).toEqual({ action: "replace" });
+  });
+
+  test("an existing address with another type or tier cannot be adopted", () => {
+    expect(addressIncompatibility({ addressType: "EXTERNAL", networkTier: "STANDARD" }, external)).toBeUndefined();
+    expect(addressIncompatibility({ addressType: "EXTERNAL", networkTier: "PREMIUM" }, external)).toContain("networkTier is PREMIUM");
+    expect(addressIncompatibility({ addressType: "INTERNAL" }, external)).toContain("addressType is INTERNAL");
+    expect(addressIncompatibility({ addressType: "EXTERNAL", networkTier: "PREMIUM" }, internal)).toContain("addressType is EXTERNAL");
+    // An undeclared tier accepts whatever the project default produced.
+    expect(addressIncompatibility({ addressType: "EXTERNAL", networkTier: "PREMIUM" }, { ...external, networkTier: undefined })).toBeUndefined();
+    expect(addressIncompatibility({ addressType: "INTERNAL", networkTier: "PREMIUM" }, internal)).toBeUndefined();
+    // Sparse observations are not evidence of a mismatch.
+    expect(addressIncompatibility({}, external)).toBeUndefined();
   });
 
   test("attributes surface the observed tier", () => {

@@ -576,6 +576,24 @@ export const nodePoolTopologyDrift = (
     ? ["networkConfig.enablePrivateNodes"] : []),
 ];
 
+/**
+ * Topology of a pool just fetched from GKE, for the pre-mutation check in
+ * `reconcile`. The API omits `enablePrivateNodes` when false, and in a fresh
+ * response that omission is a fact (public nodes), unlike in cached output
+ * from before the field was recorded, where it means "not known".
+ */
+export const liveNodePoolTopology = (
+  pool: cont.NodePool,
+): Pick<NodePoolAttributes, "placementPolicy" | "networkConfig"> => ({
+  ...(pool.placementPolicy ? { placementPolicy: pool.placementPolicy } : {}),
+  networkConfig: {
+    ...(pool.networkConfig?.subnetwork ? { subnetwork: pool.networkConfig.subnetwork } : {}),
+    ...(pool.networkConfig?.acceleratorNetworkProfile ? { acceleratorNetworkProfile: pool.networkConfig.acceleratorNetworkProfile } : {}),
+    ...(pool.networkConfig?.additionalNodeNetworkConfigs ? { additionalNodeNetworkConfigs: pool.networkConfig.additionalNodeNetworkConfigs } : {}),
+    enablePrivateNodes: pool.networkConfig?.enablePrivateNodes ?? false,
+  },
+});
+
 /** A recovered live resource can already satisfy a failed attempt's new props.
  * Compare the complete topology here, including removals: the regular drift
  * check deliberately ignores fields no longer managed by a declaration.
@@ -895,7 +913,7 @@ export const NodePoolProvider = () =>
 
           // An existing explicit name (including a concurrent create) cannot
           // be repaired by updating immutable topology. Fail before mutations.
-          if (nodePoolTopologyDrift(observed, news).length > 0) {
+          if (nodePoolTopologyDrift(liveNodePoolTopology(observed), news).length > 0) {
             return yield* Effect.fail(new Error(
               "NodePool: existing pool has incompatible immutable placement, accelerator networking or enablePrivateNodes. " +
               "Choose a new pool name instead of reusing the existing pool.",

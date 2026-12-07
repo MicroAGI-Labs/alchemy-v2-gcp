@@ -204,6 +204,27 @@ export const diffAddress = Effect.fn(function* (
   return { action: "replace" } as const;
 });
 
+/**
+ * Why a live address found by name cannot stand in for the declaration,
+ * or `undefined` when it can. The type and tier are fixed at create, so
+ * an address adopted by name (or one that won a create race) with other
+ * values would otherwise be labelled and reported as converged.
+ */
+export const addressIncompatibility = (
+  observed: Pick<compute.Address, "addressType" | "networkTier">,
+  news: AddressProps,
+): string | undefined => {
+  const type = news.addressType ?? "INTERNAL";
+  if (observed.addressType !== undefined && observed.addressType !== type) {
+    return `addressType is ${observed.addressType}, not ${type}`;
+  }
+  if (news.networkTier !== undefined && observed.networkTier !== undefined &&
+    observed.networkTier !== news.networkTier) {
+    return `networkTier is ${observed.networkTier}, not ${news.networkTier}`;
+  }
+  return undefined;
+};
+
 /** Create payload, shared with unit tests to verify the internal/external shapes. */
 export const toAddressCreateBody = (
   news: AddressProps,
@@ -304,6 +325,16 @@ export const AddressProvider = () =>
               region: news.region,
               address: desiredName,
             });
+          }
+
+          // Fail before any mutation rather than brand an address that can
+          // never match the declaration.
+          const incompatible = addressIncompatibility(observed, news);
+          if (incompatible) {
+            return yield* Effect.fail(new Error(
+              `Address ${desiredName}: existing address ${incompatible}. ` +
+              "Choose a new address name instead of reusing the existing address.",
+            ));
           }
 
           yield* syncLabels({

@@ -62,16 +62,29 @@ export type NodePoolProps = {
     type?: "COMPACT";
     policyName?: string;
   };
-  /**
-   * GKE-managed accelerator networking (DRANET). Requires a supported machine
-   * type/version and Dataplane V2. Immutable; GKE owns the resulting NICs and
-   * networks. Set the networking DRA driver node label separately as required
-   * by GKE. Do not combine with legacy multi-network device attachment.
-   */
+  /** Pool-level networking: accelerator NICs and node IP visibility. */
   networkConfig?: {
+    /**
+     * GKE-managed accelerator networking (DRANET). Requires a supported machine
+     * type/version and Dataplane V2. Immutable; GKE owns the resulting NICs and
+     * networks. Set the networking DRA driver node label separately as required
+     * by GKE. Do not combine with legacy multi-network device attachment.
+     */
     acceleratorNetworkProfile?: "auto";
     /** Explicit NICs, in hardware order. Immutable; mutually exclusive with auto. */
     additionalNodeNetworkConfigs?: ReadonlyArray<{ network: string; subnetwork: string }>;
+    /**
+     * Give this pool's nodes internal IP addresses only, whatever the
+     * cluster default. Such nodes reach the internet only through Cloud NAT
+     * on their subnet ({@link Router} `nats`), and in a Shared VPC the
+     * subnet needs Private Google Access. Mixed private/public pools need a
+     * Private Service Connect control plane. Omitted means unmanaged: a new
+     * pool follows the cluster default and an existing pool keeps whatever
+     * it has, so removing a declared value never changes or replaces the
+     * pool. Treated as immutable here: GKE can flip it in place, but that
+     * recreates every node, so change the pool name instead.
+     */
+    enablePrivateNodes?: boolean;
   };
   /** Node configuration (machine, disk, accelerators, taints, labels, …). */
   config: {
@@ -224,6 +237,12 @@ export type NodePoolAttributes = {
     acceleratorNetworkProfile?: string;
     additionalNodeNetworkConfigs?: ReadonlyArray<cont.AdditionalNodeNetworkConfig>;
     subnetwork?: string;
+    /**
+     * Whether the pool's nodes have internal IP addresses only. Always
+     * recorded since 0.15.0; absent only in state written by an older
+     * version, where it means "not known", never "public".
+     */
+    enablePrivateNodes?: boolean;
   };
 };
 
@@ -492,13 +511,10 @@ export const toNodePoolAttributes = (
   instanceGroupUrls: pool.instanceGroupUrls ?? [],
   ...(pool.config ? { config: { reservationAffinity: pool.config.reservationAffinity } } : {}),
   ...(pool.placementPolicy ? { placementPolicy: pool.placementPolicy } : {}),
-  ...(pool.networkConfig ? {
-    networkConfig: {
-      ...(pool.networkConfig.subnetwork ? { subnetwork: pool.networkConfig.subnetwork } : {}),
-      ...(pool.networkConfig.acceleratorNetworkProfile ? { acceleratorNetworkProfile: pool.networkConfig.acceleratorNetworkProfile } : {}),
-      ...(pool.networkConfig.additionalNodeNetworkConfigs ? { additionalNodeNetworkConfigs: pool.networkConfig.additionalNodeNetworkConfigs } : {}),
-    },
-  } : {}),
+  // Always present, even when GKE returns no networkConfig at all: the API
+  // omits a false `enablePrivateNodes`, and recording it explicitly means an
+  // absent attribute can only be state from before this field existed.
+  networkConfig: liveNodePoolTopology(pool).networkConfig,
 });
 
 const normalizedPlacement = (policy: { type?: string; policyName?: string } | undefined) => ({
@@ -545,7 +561,32 @@ export const nodePoolTopologyDrift = (
     normalizedNodeNetworks(observed.networkConfig?.additionalNodeNetworkConfigs, observed.networkConfig?.subnetwork),
     normalizedNodeNetworks(news.networkConfig.additionalNodeNetworkConfigs, observed.networkConfig?.subnetwork),
   ) ? ["networkConfig.additionalNodeNetworkConfigs"] : []),
+  // Attributes always record this value; an absent one is state persisted
+  // before the field existed and is no evidence either way. `reconcile`
+  // re-runs this check against a fresh observation before mutating.
+  ...(news.networkConfig?.enablePrivateNodes !== undefined &&
+    observed.networkConfig?.enablePrivateNodes !== undefined &&
+    observed.networkConfig.enablePrivateNodes !== news.networkConfig.enablePrivateNodes
+    ? ["networkConfig.enablePrivateNodes"] : []),
 ];
+
+/**
+ * Topology of a pool just fetched from GKE, for the pre-mutation check in
+ * `reconcile`. The API omits `enablePrivateNodes` when false, and in a fresh
+ * response that omission is a fact (public nodes), unlike in cached output
+ * from before the field was recorded, where it means "not known".
+ */
+export const liveNodePoolTopology = (
+  pool: cont.NodePool,
+): Pick<NodePoolAttributes, "placementPolicy" | "networkConfig"> => ({
+  ...(pool.placementPolicy ? { placementPolicy: pool.placementPolicy } : {}),
+  networkConfig: {
+    ...(pool.networkConfig?.subnetwork ? { subnetwork: pool.networkConfig.subnetwork } : {}),
+    ...(pool.networkConfig?.acceleratorNetworkProfile ? { acceleratorNetworkProfile: pool.networkConfig.acceleratorNetworkProfile } : {}),
+    ...(pool.networkConfig?.additionalNodeNetworkConfigs ? { additionalNodeNetworkConfigs: pool.networkConfig.additionalNodeNetworkConfigs } : {}),
+    enablePrivateNodes: pool.networkConfig?.enablePrivateNodes ?? false,
+  },
+});
 
 /** A recovered live resource can already satisfy a failed attempt's new props.
  * Compare the complete topology here, including removals: the regular drift
@@ -557,7 +598,26 @@ const observedTopologyMatches = (observed: NodePoolAttributes, news: NodePoolPro
   (news.networkConfig?.acceleratorNetworkProfile === "auto" || deepEqual(
     normalizedNodeNetworks(observed.networkConfig?.additionalNodeNetworkConfigs, observed.networkConfig?.subnetwork),
     normalizedNodeNetworks(news.networkConfig?.additionalNodeNetworkConfigs, observed.networkConfig?.subnetwork),
-  ));
+  )) &&
+  // An undeclared value is unmanaged, so any observation fits. A declared one
+  // needs positive evidence, which pre-0.15 state does not carry.
+  (news.networkConfig?.enablePrivateNodes === undefined ||
+    observed.networkConfig?.enablePrivateNodes === news.networkConfig.enablePrivateNodes);
+
+// An undeclared value is unmanaged (removing a declaration changes nothing),
+// and the props cannot see the cluster default an undeclared pool was created
+// with. So a declaration is judged against the live pool, never against the
+// old props: with output, `nodePoolTopologyDrift` is the authority, and state
+// from before 0.15.0 (no recorded value) defers to the live check in
+// `reconcile`. Only a pool with no output at all — an interrupted create —
+// falls back to comparing what the two declarations asked for.
+const privateNodesDeclarationChanged = (
+  olds: Partial<NodePoolProps>,
+  news: NodePoolProps,
+  output: NodePoolAttributes | undefined,
+) =>
+  news.networkConfig?.enablePrivateNodes !== undefined && output === undefined &&
+  (olds.networkConfig?.enablePrivateNodes ?? false) !== news.networkConfig.enablePrivateNodes;
 
 const validateNodeNetworks = (news: NodePoolProps) =>
   news.networkConfig?.acceleratorNetworkProfile && news.networkConfig.additionalNodeNetworkConfigs?.length
@@ -589,6 +649,7 @@ export const diffNodePoolTopology = Effect.fn(function* (
   const changed = !deepEqual(normalizedPlacement(olds.placementPolicy), normalizedPlacement(news.placementPolicy)) ||
     (olds.networkConfig?.acceleratorNetworkProfile || undefined) !== news.networkConfig?.acceleratorNetworkProfile ||
     !deepEqual(normalizedNodeNetworks(olds.networkConfig?.additionalNodeNetworkConfigs, output?.networkConfig?.subnetwork), normalizedNodeNetworks(news.networkConfig?.additionalNodeNetworkConfigs, output?.networkConfig?.subnetwork)) ||
+    privateNodesDeclarationChanged(olds, news, output) ||
     (output !== undefined && nodePoolTopologyDrift(output, news).length > 0);
   if (!changed) return undefined;
   if (news.name !== undefined && news.name === olds.name &&
@@ -600,7 +661,7 @@ export const diffNodePoolTopology = Effect.fn(function* (
       output.location === news.location && output.clusterName === news.clusterName &&
       observedTopologyMatches(output, news)) return { action: "update" } as const;
     return yield* Effect.fail(new Error(
-      "NodePool: placementPolicy, acceleratorNetworkProfile, and additional node networks are immutable. " +
+      "NodePool: placementPolicy, acceleratorNetworkProfile, additional node networks, and enablePrivateNodes are immutable. " +
       "Choose a new pool name to replace an explicitly named pool safely.",
     ));
   }
@@ -621,6 +682,7 @@ export const toNodePoolCreateBody = (
   ...(news.networkConfig ? { networkConfig: {
     ...(news.networkConfig.acceleratorNetworkProfile ? { acceleratorNetworkProfile: news.networkConfig.acceleratorNetworkProfile } : {}),
     ...(news.networkConfig.additionalNodeNetworkConfigs ? { additionalNodeNetworkConfigs: [...news.networkConfig.additionalNodeNetworkConfigs] } : {}),
+    ...(news.networkConfig.enablePrivateNodes !== undefined ? { enablePrivateNodes: news.networkConfig.enablePrivateNodes } : {}),
   } } : {}),
   ...(news.autoscaling ? { autoscaling: news.autoscaling } : {}),
   ...(news.management ? { management: news.management } : {}),
@@ -845,9 +907,9 @@ export const NodePoolProvider = () =>
 
           // An existing explicit name (including a concurrent create) cannot
           // be repaired by updating immutable topology. Fail before mutations.
-          if (nodePoolTopologyDrift(observed, news).length > 0) {
+          if (nodePoolTopologyDrift(liveNodePoolTopology(observed), news).length > 0) {
             return yield* Effect.fail(new Error(
-              "NodePool: existing pool has incompatible immutable placement or accelerator networking. " +
+              "NodePool: existing pool has incompatible immutable placement, accelerator networking or enablePrivateNodes. " +
               "Choose a new pool name instead of reusing the existing pool.",
             ));
           }

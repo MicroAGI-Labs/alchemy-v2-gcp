@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  NodePool, NodePoolProvider, diffNodePoolTopology, nodePoolSizeNeedsSync, nodePoolUpgradeSettingsMatch,
+  NodePool, NodePoolProvider, diffNodePoolTopology, liveNodePoolTopology, nodePoolSizeNeedsSync, nodePoolUpgradeSettingsMatch,
   nodePoolTopologyDrift, toNodePoolAttributes, toNodePoolCreateBody,
   type NodePoolProps,
 } from "../../src/Container/NodePool.ts";
@@ -80,6 +80,62 @@ describe("NodePool accelerator topology", () => {
     expect(body.locations).toEqual(["us-east1-d"]);
     expect(body.initialNodeCount).toBe(18);
     expect(body.upgradeSettings).toEqual({ maxSurge: 0, maxUnavailable: 1 });
+  });
+
+  test("private nodes map to the pool network config and are immutable in place", async () => {
+    const ordinary: NodePoolProps = { ...gb200, name: "egress", placementPolicy: undefined, networkConfig: undefined };
+    const priv: NodePoolProps = { ...ordinary, networkConfig: { enablePrivateNodes: true } };
+    expect(toNodePoolCreateBody(priv, "egress", {}).networkConfig).toEqual({ enablePrivateNodes: true });
+    expect(toNodePoolCreateBody({ ...ordinary, networkConfig: { enablePrivateNodes: false } }, "egress", {}).networkConfig).toEqual({ enablePrivateNodes: false });
+
+    const parent = { project: priv.project, location: priv.location, clusterName: priv.clusterName };
+    const privateLive = toNodePoolAttributes({ name: "egress", networkConfig: { enablePrivateNodes: true } }, parent);
+    // The API omits a false value; attributes record it explicitly.
+    const publicLive = toNodePoolAttributes({ name: "egress", networkConfig: {} }, parent);
+    expect(privateLive.networkConfig).toEqual({ enablePrivateNodes: true });
+    expect(publicLive.networkConfig).toEqual({ enablePrivateNodes: false });
+    // Recorded even when GKE returns no networkConfig at all, so freshly
+    // written state never looks like pre-0.15 state with unknown visibility.
+    const sparseLive = toNodePoolAttributes({ name: "egress" }, parent);
+    expect(sparseLive.networkConfig).toEqual({ enablePrivateNodes: false });
+    expect(nodePoolTopologyDrift(sparseLive, priv)).toEqual(["networkConfig.enablePrivateNodes"]);
+    expect(nodePoolTopologyDrift(privateLive, priv)).toEqual([]);
+    expect(nodePoolTopologyDrift(publicLive, priv)).toEqual(["networkConfig.enablePrivateNodes"]);
+    expect(nodePoolTopologyDrift(privateLive, { ...ordinary, networkConfig: { enablePrivateNodes: false } })).toEqual(["networkConfig.enablePrivateNodes"]);
+    // Undeclared follows the cluster default and is never drift.
+    expect(nodePoolTopologyDrift(privateLive, ordinary)).toEqual([]);
+
+    expect(await Effect.runPromise(diffNodePoolTopology(priv, priv, privateLive))).toBeUndefined();
+    // Spelling out the default on an existing public pool must not replace it.
+    expect(await Effect.runPromise(diffNodePoolTopology(ordinary, { ...ordinary, networkConfig: { enablePrivateNodes: false } }, publicLive))).toBeUndefined();
+    expect(await Effect.runPromise(diffNodePoolTopology(ordinary, { ...ordinary, networkConfig: { enablePrivateNodes: false } }))).toBeUndefined();
+    // Flipping a fixed-name pool is refused; a new name replaces.
+    await expect(Effect.runPromise(diffNodePoolTopology(ordinary, priv, publicLive))).rejects.toThrow("Choose a new pool name");
+    // Removing a declaration (either value) makes the field unmanaged: the
+    // pool keeps what it has and is neither replaced nor refused.
+    expect(await Effect.runPromise(diffNodePoolTopology(priv, ordinary, privateLive))).toBeUndefined();
+    expect(await Effect.runPromise(diffNodePoolTopology({ ...ordinary, networkConfig: { enablePrivateNodes: false } }, ordinary, publicLive))).toBeUndefined();
+    expect(await Effect.runPromise(diffNodePoolTopology(priv, ordinary))).toBeUndefined();
+    expect(await Effect.runPromise(diffNodePoolTopology(ordinary, { ...priv, name: "egress-private" }, publicLive))).toEqual({ action: "replace" });
+    // State written before 0.15.0 never recorded the value. That is no
+    // evidence of a public pool: declaring `true` on an already-private pool
+    // must not be refused or replaced at plan time (reconcile checks live).
+    const legacy = { ...privateLive, networkConfig: { subnetwork: "projects/host/regions/r/subnetworks/s" } };
+    expect(nodePoolTopologyDrift(legacy, priv)).toEqual([]);
+    expect(await Effect.runPromise(diffNodePoolTopology(ordinary, priv, legacy))).toBeUndefined();
+    expect(await Effect.runPromise(diffNodePoolTopology(ordinary, priv, { ...privateLive, networkConfig: undefined }))).toBeUndefined();
+    // A FRESH GKE response is different: there an omitted flag is a fact.
+    // A public pool reached by adoption or from legacy state must fail the
+    // pre-mutation check in reconcile instead of passing as "unknown".
+    expect(nodePoolTopologyDrift(liveNodePoolTopology({ name: "egress", networkConfig: {} }), priv)).toEqual(["networkConfig.enablePrivateNodes"]);
+    expect(nodePoolTopologyDrift(liveNodePoolTopology({ name: "egress" }), priv)).toEqual(["networkConfig.enablePrivateNodes"]);
+    expect(nodePoolTopologyDrift(liveNodePoolTopology({ name: "egress", networkConfig: { enablePrivateNodes: true } }), priv)).toEqual([]);
+    expect(nodePoolTopologyDrift(liveNodePoolTopology({ name: "egress" }), ordinary)).toEqual([]);
+    // With no output at all (interrupted create) the declarations decide.
+    await expect(Effect.runPromise(diffNodePoolTopology(ordinary, priv))).rejects.toThrow("Choose a new pool name");
+    // A live pool that already matches the new declaration is not a topology
+    // change: no replace, and the engine's ordinary props diff takes over.
+    expect(await Effect.runPromise(diffNodePoolTopology(ordinary, priv, privateLive))).toBeUndefined();
   });
 
   test("ordinary pools omit optional topology fields and retain create sizing defaults", () => {
@@ -312,7 +368,8 @@ describe("NodePool accelerator topology", () => {
       expect(String(yield* provider.reconcile({ ...input, news: invalid }).pipe(Effect.flip))).toContain("mutually exclusive");
       expect(methods).toEqual([]);
       const created = yield* provider.reconcile(input);
-      expect(created.networkConfig).toEqual(observed!.networkConfig);
+      // Attributes add the explicit private-nodes flag the API omits when false.
+      expect(created.networkConfig).toEqual({ ...observed!.networkConfig, enablePrivateNodes: false });
       expect(nodePoolTopologyDrift(created, desired)).toEqual([]);
       if (desired.networkConfig?.additionalNodeNetworkConfigs) {
         // Plan recovery supplies stale failed-auto props plus fresh read output.
@@ -345,7 +402,7 @@ describe("NodePool accelerator topology", () => {
       expect(methods.every((method) => method === "GET")).toBe(true);
       const read = yield* provider.read!({ id: "gpu", olds: gb200, output: created } as never);
       expect(read?.placementPolicy).toEqual({ policyName: "gb200-nvl72" });
-      expect(read?.networkConfig).toEqual(observed!.networkConfig);
+      expect(read?.networkConfig).toEqual({ ...observed!.networkConfig, enablePrivateNodes: false });
       expect(yield* provider.diff!({ id: "gpu", olds: desired, news: desired, output: created } as never)).toBeUndefined();
       const originalConfig = observed!.config;
       observed!.config = { ...originalConfig, reservationAffinity: { ...originalConfig!.reservationAffinity!, values: ["projects/other/reservations/wrong"] } };

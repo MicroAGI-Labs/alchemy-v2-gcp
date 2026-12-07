@@ -20,6 +20,7 @@ import {
 import { GlobalAddress, GlobalAddressProvider } from "./Compute/GlobalAddress.ts";
 import { Network, NetworkProvider } from "./Compute/Network.ts";
 import { ResourcePolicy, ResourcePolicyProvider } from "./Compute/ResourcePolicy.ts";
+import { Router, RouterProvider } from "./Compute/Router.ts";
 import { ReservationShareProject, ReservationShareProjectProvider } from "./Compute/ReservationShareProject.ts";
 import {
   ProjectDefaultNetworkTier,
@@ -118,6 +119,7 @@ export const providers = () =>
       Subnetwork,
       Firewall,
       Address,
+      Router,
       ForwardingRule,
       GlobalAddress,
       SharedVpcHost,
@@ -155,6 +157,7 @@ export const providers = () =>
         SubnetworkProvider(),
         FirewallProvider(),
         AddressProvider(),
+        RouterProvider(),
         ForwardingRuleProvider(),
         GlobalAddressProvider(),
         SharedVpcHostProvider(),

@@ -4,6 +4,45 @@ All notable changes to `@microagi/alchemy-gcp`. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this package
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.15.0 — 2026-12-07
+
+### Added
+
+- `Router`: a regional Cloud Router hosting Public Cloud NAT gateways. Each
+  gateway takes reserved addresses (`natIps`, which makes the egress IP fixed)
+  and a list of subnetworks with the ranges to translate. The resource owns
+  the router's whole `nats` list and patches it in place; the tunables it
+  models are always sent explicitly, so dropping a declared value resets it.
+  Routers have no labels, so adoption is gated on the description marker, and
+  `read` finds a router by that marker, across every page of the region's
+  routers, when state has lost its generated name.
+  BGP, interfaces and NAT rules are not modelled.
+- `Address`: reserved external addresses. `subnetwork` is now optional
+  (still required for `INTERNAL`) and `networkTier` selects `PREMIUM` or
+  `STANDARD`; the attributes include the observed `networkTier`. A changed
+  tier replaces the address.
+- `Address` and `Router` refuse an immutable change that keeps the same
+  explicit name, project and region, and ask for a new name. A same-name
+  replacement would reuse the live resource unchanged and then delete it as
+  the old generation. For `Address` this now also covers the existing
+  immutable fields (`addressType`, `purpose`, `subnetwork`, `address`).
+  Pinning a generated name to the live physical name is recognised as the
+  same resource and is no longer planned as a replacement. `reconcile` also
+  rejects an existing resource found by name whose network, type, or declared
+  tier, IP, purpose or subnetwork does not match, before changing it. After state loss, `reconcile`
+  reuses the generated name that `read` recovered instead of generating a
+  new one. Renaming a `Router` that carries NAT gateways within the same
+  network and region is planned delete-first, because two gateways cannot
+  serve the same subnet ranges at once; expect a short egress outage.
+- `NodePool` `networkConfig.enablePrivateNodes`: nodes with internal IP
+  addresses only, regardless of the cluster default. Set at create and
+  treated as immutable, like the pool's other topology: GKE can flip it in
+  place but recreates every node, so a fixed-name pool refuses the change and
+  asks for a new name. Omitted means unmanaged, so removing a declaration
+  changes nothing. The attributes always record the observed value; state
+  written by an older version lacks it and is treated as unknown, with the
+  live check in `reconcile` deciding.
+
 ## 0.14.1 — 2026-11-20
 
 ### Fixed

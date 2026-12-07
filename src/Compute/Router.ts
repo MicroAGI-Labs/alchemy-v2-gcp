@@ -341,6 +341,11 @@ export const diffRouter = Effect.fn(function* (
   news: RouterProps,
   output?: Partial<RouterAttributes>,
 ) {
+  // Fail the plan on a declaration `reconcile` would reject. A delete-first
+  // replacement removes the working router before `reconcile` runs, so an
+  // invalid declaration caught only there would leave egress down.
+  const invalid = validateRouterNats(news.nats);
+  if (invalid) return yield* Effect.fail(new Error(invalid));
   // The physical name is what `output` records. Pinning a generated name
   // (`name: <the live name>`) changes the props but not the router, and
   // must not be planned as a replacement of the router by itself.

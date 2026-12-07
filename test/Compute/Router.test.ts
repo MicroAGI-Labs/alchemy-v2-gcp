@@ -195,6 +195,9 @@ describe("Router replacement guard", () => {
     const renamed = { ...desired, name: "renamed" };
     expect((desired.nats ?? []).length).toBeGreaterThan(0);
     expect(await Effect.runPromise(diffRouter(desired, renamed))).toEqual({ action: "replace", deleteFirst: true });
+    // An invalid declaration fails the plan before anything is deleted.
+    await expect(Effect.runPromise(diffRouter(desired, { ...renamed, nats: [nat, nat] }))).rejects.toThrow("duplicate");
+    await expect(Effect.runPromise(diffRouter(desired, { ...desired, nats: [nat, nat] }))).rejects.toThrow("duplicate");
     // Without gateways, or when moving elsewhere, nothing overlaps.
     expect(await Effect.runPromise(diffRouter({ ...desired, nats: undefined }, { ...renamed, nats: undefined }))).toEqual({ action: "replace" });
     expect(await Effect.runPromise(diffRouter(desired, { ...renamed, region: "us-east1" }))).toEqual({ action: "replace" });

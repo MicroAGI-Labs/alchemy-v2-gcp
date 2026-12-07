@@ -163,7 +163,14 @@ describe("Router NAT validation", () => {
     expect(validateRouterNats([{ ...dynamic, minPortsPerVm: 16 }])).toContain("power-of-two");
     expect(validateRouterNats([{ ...dynamic, minPortsPerVm: 1024, maxPortsPerVm: 512 }])).toContain("power-of-two");
     expect(validateRouterNats([{ ...dynamic, minPortsPerVm: 64, maxPortsPerVm: 64 }])).toContain("power-of-two");
-    expect(validateRouterNats([{ ...dynamic, maxPortsPerVm: 131072 }])).toContain("power-of-two");
+    expect(validateRouterNats([{ ...dynamic, maxPortsPerVm: 131072 }])).toContain("between 1 and 65536");
+    // Static allocation still needs a sane port count.
+    expect(validateRouterNats([{ ...nat, minPortsPerVm: -1 }])).toContain("between 1 and 65536");
+    expect(validateRouterNats([{ ...nat, minPortsPerVm: 0 }])).toContain("between 1 and 65536");
+    expect(validateRouterNats([{ ...nat, minPortsPerVm: 64.5 }])).toContain("between 1 and 65536");
+    expect(validateRouterNats([{ ...nat, minPortsPerVm: 100 }])).toBeUndefined();
+    // An empty range list would silently mean all ranges.
+    expect(validateRouterNats([{ name: "n", subnetworks: [{ name: subnet, sourceIpRangesToNat: [] }] }])).toContain("empty sourceIpRangesToNat");
     // A catch-all gateway already serves the other gateway's ranges.
     expect(validateRouterNats([nat, { name: "all" }])).toContain("cannot be combined");
     expect(validateRouterNats([{ name: "all" }, { name: "all-2" }])).toContain("cannot be combined");

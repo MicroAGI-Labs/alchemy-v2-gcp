@@ -298,6 +298,11 @@ export const validateRouterNats = (
   for (const nat of nats ?? []) {
     if (names.has(nat.name)) return `Router: duplicate NAT gateway name "${nat.name}"`;
     names.add(nat.name);
+    for (const [field, value] of [["minPortsPerVm", nat.minPortsPerVm], ["maxPortsPerVm", nat.maxPortsPerVm]] as const) {
+      if (value !== undefined && (!Number.isInteger(value) || value < 1 || value > 65536)) {
+        return `Router: NAT "${nat.name}" ${field} must be a whole number between 1 and 65536 (got ${value})`;
+      }
+    }
     if (nat.enableDynamicPortAllocation) {
       const min = nat.minPortsPerVm ?? 64;
       const max = nat.maxPortsPerVm ?? 65536;
@@ -313,6 +318,11 @@ export const validateRouterNats = (
       return `Router: NAT "${nat.name}" sets maxPortsPerVm without enableDynamicPortAllocation`;
     }
     for (const subnet of nat.subnetworks ?? []) {
+      // The API reads an empty list as all ranges; make the caller say so
+      // by omitting the field, so range ownership is never guessed.
+      if (subnet.sourceIpRangesToNat !== undefined && subnet.sourceIpRangesToNat.length === 0) {
+        return `Router: NAT "${nat.name}" has an empty sourceIpRangesToNat; omit it to serve all ranges of the subnet`;
+      }
       const ranges = subnet.sourceIpRangesToNat ?? ["ALL_IP_RANGES"];
       const listsSecondary = ranges.includes("LIST_OF_SECONDARY_IP_RANGES");
       const named = (subnet.secondaryIpRangeNames ?? []).length > 0;

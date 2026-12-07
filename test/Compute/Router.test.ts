@@ -135,12 +135,17 @@ describe("Router NAT comparison", () => {
 describe("Router NAT validation", () => {
   test("accepts the supported shapes", () => {
     expect(validateRouterNats(undefined)).toBeUndefined();
-    expect(validateRouterNats([nat, { name: "all" }])).toBeUndefined();
+    expect(validateRouterNats([{ name: "all" }])).toBeUndefined();
+    const elsewhere = "projects/host/regions/europe-west4/subnetworks/other";
+    expect(validateRouterNats([nat, { name: "second", subnetworks: [{ name: elsewhere }] }])).toBeUndefined();
     expect(validateRouterNats([{ name: "n", subnetworks: [{ name: subnet, sourceIpRangesToNat: ["PRIMARY_IP_RANGE"] }] }])).toBeUndefined();
   });
 
   test("rejects what GCP would refuse", () => {
     expect(validateRouterNats([nat, nat])).toContain("duplicate");
+    // A catch-all gateway already serves the other gateway's ranges.
+    expect(validateRouterNats([nat, { name: "all" }])).toContain("cannot be combined");
+    expect(validateRouterNats([{ name: "all" }, { name: "all-2" }])).toContain("cannot be combined");
     expect(validateRouterNats([{ ...nat, enableDynamicPortAllocation: true, enableEndpointIndependentMapping: true }])).toContain("endpoint-independent");
     expect(validateRouterNats([{ ...nat, maxPortsPerVm: 1024 }])).toContain("maxPortsPerVm");
     expect(validateRouterNats([{ name: "n", subnetworks: [{ name: subnet, secondaryIpRangeNames: ["gke-pods"] }] }])).toContain("secondaryIpRangeNames");

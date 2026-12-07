@@ -76,6 +76,15 @@ describe("Address shapes", () => {
     // An undeclared tier accepts whatever the project default produced.
     expect(addressIncompatibility({ addressType: "EXTERNAL", networkTier: "PREMIUM" }, { ...external, networkTier: undefined })).toBeUndefined();
     expect(addressIncompatibility({ addressType: "INTERNAL", networkTier: "PREMIUM" }, internal)).toBeUndefined();
+    // The other create-only fields, with the subnetwork compared by path.
+    const live = {
+      addressType: "INTERNAL", address: "10.0.16.5", purpose: "GCE_ENDPOINT",
+      subnetwork: "https://www.googleapis.com/compute/v1/projects/host/regions/europe-west1/subnetworks/psc",
+    };
+    expect(addressIncompatibility(live, internal)).toBeUndefined();
+    expect(addressIncompatibility({ ...live, address: "10.0.16.9" }, internal)).toContain("address is 10.0.16.9");
+    expect(addressIncompatibility({ ...live, subnetwork: live.subnetwork.replace("psc", "other") }, internal)).toContain("subnetwork is");
+    expect(addressIncompatibility(live, { ...internal, purpose: "SHARED_LOADBALANCER_VIP" })).toContain("purpose is GCE_ENDPOINT");
     // Sparse observations are not evidence of a mismatch.
     expect(addressIncompatibility({}, external)).toBeUndefined();
   });

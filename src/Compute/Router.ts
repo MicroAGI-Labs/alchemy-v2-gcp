@@ -286,6 +286,12 @@ export const validateRouterNats = (
   nats: ReadonlyArray<RouterNatProps> | undefined,
 ): string | undefined => {
   const names = new Set<string>();
+  // A gateway without `subnetworks` serves every range of every subnet in
+  // the region, so it cannot share the router with any other gateway.
+  const catchAll = (nats ?? []).find((nat) => (nat.subnetworks ?? []).length === 0);
+  if (catchAll && (nats ?? []).length > 1) {
+    return `Router: NAT "${catchAll.name}" lists no subnetworks, so it serves all of them and cannot be combined with another NAT gateway`;
+  }
   for (const nat of nats ?? []) {
     if (names.has(nat.name)) return `Router: duplicate NAT gateway name "${nat.name}"`;
     names.add(nat.name);

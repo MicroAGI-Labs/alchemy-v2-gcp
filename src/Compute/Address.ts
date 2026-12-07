@@ -230,14 +230,18 @@ export const diffAddress = Effect.fn(function* (
 
 /**
  * Why a live address found by name cannot stand in for the declaration,
- * or `undefined` when it can. The type and tier are fixed at create, so
- * an address adopted by name (or one that won a create race) with other
- * values would otherwise be labelled and reported as converged.
+ * or `undefined` when it can. Type, tier, purpose, subnetwork and the IP
+ * itself are fixed at create, so an address adopted by name (or one that
+ * won a create race) with other values would otherwise be labelled and
+ * reported as converged. Only declared values are compared, and a field
+ * the API did not return is not treated as a mismatch.
  */
 export const addressIncompatibility = (
-  observed: Pick<compute.Address, "addressType" | "networkTier">,
+  observed: Pick<compute.Address, "addressType" | "networkTier" | "address" | "purpose" | "subnetwork">,
   news: AddressProps,
 ): string | undefined => {
+  // Subnetworks come back as full URLs; compare from `projects/` on.
+  const path = (value: string) => value.replace(/^.*?(?=projects\/)/, "");
   const type = news.addressType ?? "INTERNAL";
   if (observed.addressType !== undefined && observed.addressType !== type) {
     return `addressType is ${observed.addressType}, not ${type}`;
@@ -245,6 +249,18 @@ export const addressIncompatibility = (
   if (news.networkTier !== undefined && observed.networkTier !== undefined &&
     observed.networkTier !== news.networkTier) {
     return `networkTier is ${observed.networkTier}, not ${news.networkTier}`;
+  }
+  if (news.address !== undefined && observed.address !== undefined &&
+    observed.address !== news.address) {
+    return `address is ${observed.address}, not ${news.address}`;
+  }
+  if (news.purpose !== undefined && observed.purpose !== undefined &&
+    observed.purpose !== news.purpose) {
+    return `purpose is ${observed.purpose}, not ${news.purpose}`;
+  }
+  if (news.subnetwork !== undefined && observed.subnetwork !== undefined &&
+    path(observed.subnetwork) !== path(news.subnetwork)) {
+    return `subnetwork is ${path(observed.subnetwork)}, not ${path(news.subnetwork)}`;
   }
   return undefined;
 };

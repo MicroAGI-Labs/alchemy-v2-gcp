@@ -28,8 +28,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   immutable fields (`addressType`, `purpose`, `subnetwork`, `address`).
   Pinning a generated name to the live physical name is recognised as the
   same resource and is no longer planned as a replacement. `reconcile` also
-  rejects an existing resource found by name whose network, type or declared
-  tier does not match, before changing it. After state loss, `reconcile`
+  rejects an existing resource found by name whose network, type, or declared
+  tier, IP, purpose or subnetwork does not match, before changing it. After state loss, `reconcile`
   reuses the generated name that `read` recovered instead of generating a
   new one.
 - `NodePool` `networkConfig.enablePrivateNodes`: nodes with internal IP

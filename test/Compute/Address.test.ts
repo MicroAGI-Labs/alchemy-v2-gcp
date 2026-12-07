@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import {
-  addressIncompatibility, diffAddress, toAddressAttributes, toAddressCreateBody, validateAddressProps,
+  addressIncompatibility, addressNameToReconcile, diffAddress, toAddressAttributes, toAddressCreateBody, validateAddressProps,
   type AddressProps,
 } from "../../src/Compute/Address.ts";
 
@@ -60,6 +60,12 @@ describe("Address shapes", () => {
     expect(await Effect.runPromise(diffAddress(pinned, external, live))).toEqual({ action: "replace" });
     await expect(Effect.runPromise(diffAddress(external, { ...pinned, networkTier: "PREMIUM" }, live))).rejects.toThrow("Choose a new address name");
     expect(await Effect.runPromise(diffAddress({}, pinned))).toBeUndefined();
+  });
+
+  test("reconcile reuses the recovered name instead of generating a new one", () => {
+    expect(addressNameToReconcile(undefined, { name: "app-prod-ip-abc123" })).toBe("app-prod-ip-abc123");
+    expect(addressNameToReconcile("egress", { name: "app-prod-ip-abc123" })).toBe("egress");
+    expect(addressNameToReconcile(undefined, undefined)).toBeUndefined();
   });
 
   test("an existing address with another type or tier cannot be adopted", () => {

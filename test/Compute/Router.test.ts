@@ -10,7 +10,7 @@ import * as Redacted from "effect/Redacted";
 import * as HttpClient from "effect/unstable/http/HttpClient";
 import * as HttpClientResponse from "effect/unstable/http/HttpClientResponse";
 import {
-  Router, RouterProvider, diffRouter, routerNatsMatch, toRouterNatBody, validateRouterNats,
+  Router, RouterProvider, diffRouter, routerNameToReconcile, routerNatsMatch, toRouterNatBody, validateRouterNats,
   type RouterNatProps, type RouterProps,
 } from "../../src/Compute/Router.ts";
 
@@ -178,6 +178,16 @@ describe("Router replacement guard", () => {
     await expect(Effect.runPromise(diffRouter({}, { ...desired, network: other }, live))).rejects.toThrow("Choose a new router name");
     // No prior state at all: nothing to compare, the engine creates.
     expect(await Effect.runPromise(diffRouter({}, desired))).toBeUndefined();
+  });
+
+  test("reconcile reuses the recovered name instead of generating a new one", () => {
+    // read → reconcile after state loss: no declared name, recovered output.
+    expect(routerNameToReconcile(undefined, { name: "app-prod-router-abc123" })).toBe("app-prod-router-abc123");
+    // A declared name always wins.
+    expect(routerNameToReconcile("egress-router", { name: "app-prod-router-abc123" })).toBe("egress-router");
+    // Greenfield, and replacement (the engine passes no output): generate.
+    expect(routerNameToReconcile(undefined, undefined)).toBeUndefined();
+    expect(routerNameToReconcile(undefined, {})).toBeUndefined();
   });
 
   test("moving a fixed-name router to another network is refused", async () => {

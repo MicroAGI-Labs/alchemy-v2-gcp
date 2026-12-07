@@ -318,6 +318,18 @@ export const validateRouterNats = (
  * generation — the same physical router and its gateways. Refuse that and
  * ask for a new name instead (same guard as `GCP.Network`).
  */
+/**
+ * The physical name `reconcile` targets. A declared name wins; otherwise the
+ * name already recorded in `output` is reused, and only a resource with
+ * neither gets a generated one. Generated names embed the instance ID, and
+ * state adopted through `read` after state loss carries a fresh instance ID,
+ * so regenerating would target a different router than the one recovered.
+ */
+export const routerNameToReconcile = (
+  declared: string | undefined,
+  output: { readonly name?: string } | undefined,
+): string | undefined => declared ?? (output?.name || undefined);
+
 export const diffRouter = Effect.fn(function* (
   olds: Partial<RouterProps>,
   news: RouterProps,
@@ -377,11 +389,11 @@ export const RouterProvider = () =>
           if (!isResolved(news)) return undefined;
           return yield* diffRouter(olds, news, output);
         }),
-        reconcile: Effect.fn(function* ({ id, news, session }) {
+        reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const invalid = validateRouterNats(news.nats);
           if (invalid) return yield* Effect.fail(new Error(invalid));
           const desiredName =
-            news.name ??
+            routerNameToReconcile(news.name, output) ??
             (yield* createPhysicalName({ id, maxLength: 63 })).toLowerCase();
           const desiredDescription = yield* gcpAlchemyDescription(
             id,

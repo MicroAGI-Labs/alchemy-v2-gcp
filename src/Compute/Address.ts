@@ -185,6 +185,18 @@ const ADDRESS_IMMUTABLE = [
  * generation — the same physical address. Refuse that and ask for a new
  * name instead (same guard as `GCP.Network`).
  */
+/**
+ * The physical name `reconcile` targets. A declared name wins; otherwise the
+ * name already recorded in `output` is reused, and only a resource with
+ * neither gets a generated one. Generated names embed the instance ID, and
+ * state adopted through `read` after state loss carries a fresh instance ID,
+ * so regenerating would target a different address than the one recovered.
+ */
+export const addressNameToReconcile = (
+  declared: string | undefined,
+  output: { readonly name?: string } | undefined,
+): string | undefined => declared ?? (output?.name || undefined);
+
 export const diffAddress = Effect.fn(function* (
   olds: Partial<AddressProps>,
   news: AddressProps,
@@ -304,12 +316,12 @@ export const AddressProvider = () =>
           if (!isResolved(news)) return undefined;
           return yield* diffAddress(olds, news, output);
         }),
-        reconcile: Effect.fn(function* ({ id, news, session }) {
+        reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const invalid = validateAddressProps(news);
           if (invalid) return yield* Effect.fail(new Error(invalid));
           const internalLabels = yield* gcpInternalLabels(id);
           const desiredName =
-            news.name ??
+            addressNameToReconcile(news.name, output) ??
             (yield* createPhysicalName({ id, maxLength: 63 })).toLowerCase();
           const desiredLabels: Record<string, string> = {
             ...(news.labels ?? {}),

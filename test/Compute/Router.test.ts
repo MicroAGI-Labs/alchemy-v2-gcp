@@ -174,9 +174,9 @@ describe("Router replacement guard", () => {
     const live = { name: "egress-router", network: `${api}${desired.network}` };
     expect(await Effect.runPromise(diffRouter(generated, desired, live))).toBeUndefined();
     // Pinning to a different name really is another router.
-    expect(await Effect.runPromise(diffRouter(generated, { ...desired, name: "something-else" }, live))).toEqual({ action: "replace" });
+    expect(await Effect.runPromise(diffRouter(generated, { ...desired, name: "something-else" }, live))).toMatchObject({ action: "replace" });
     // Un-pinning generates a new name, so that replaces too.
-    expect(await Effect.runPromise(diffRouter(desired, generated, live))).toEqual({ action: "replace" });
+    expect(await Effect.runPromise(diffRouter(desired, generated, live))).toMatchObject({ action: "replace" });
     // The network guard still applies while pinning.
     await expect(Effect.runPromise(diffRouter(generated, { ...desired, network: other }, live))).rejects.toThrow("Choose a new router name");
     // Recovered state with no old props still knows the live network.
@@ -188,6 +188,17 @@ describe("Router replacement guard", () => {
     expect(await Effect.runPromise(diffRouter({}, { ...desired, project: "elsewhere" }, placed))).toEqual({ action: "replace" });
     // No prior state at all: nothing to compare, the engine creates.
     expect(await Effect.runPromise(diffRouter({}, desired))).toBeUndefined();
+  });
+
+  test("a rename in place deletes the old router first when it carries NAT gateways", async () => {
+    // Two gateways cannot serve the same ranges at once, even on two routers.
+    const renamed = { ...desired, name: "renamed" };
+    expect((desired.nats ?? []).length).toBeGreaterThan(0);
+    expect(await Effect.runPromise(diffRouter(desired, renamed))).toEqual({ action: "replace", deleteFirst: true });
+    // Without gateways, or when moving elsewhere, nothing overlaps.
+    expect(await Effect.runPromise(diffRouter({ ...desired, nats: undefined }, { ...renamed, nats: undefined }))).toEqual({ action: "replace" });
+    expect(await Effect.runPromise(diffRouter(desired, { ...renamed, region: "us-east1" }))).toEqual({ action: "replace" });
+    expect(await Effect.runPromise(diffRouter(desired, { ...renamed, project: "elsewhere" }))).toEqual({ action: "replace" });
   });
 
   test("reconcile reuses the recovered name instead of generating a new one", () => {

@@ -31,7 +31,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rejects an existing resource found by name whose network, type, or declared
   tier, IP, purpose or subnetwork does not match, before changing it. After state loss, `reconcile`
   reuses the generated name that `read` recovered instead of generating a
-  new one.
+  new one. Renaming a `Router` that carries NAT gateways within the same
+  network and region is planned delete-first, because two gateways cannot
+  serve the same subnet ranges at once; expect a short egress outage.
 - `NodePool` `networkConfig.enablePrivateNodes`: nodes with internal IP
   addresses only, regardless of the cluster default. Set at create and
   treated as immutable, like the pool's other topology: GKE can flip it in

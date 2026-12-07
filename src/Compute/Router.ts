@@ -355,8 +355,22 @@ export const diffRouter = Effect.fn(function* (
     (news.name !== undefined
       ? priorName === undefined || priorName === news.name
       : olds.name === undefined);
-  if (!sameRouter) return { action: "replace" } as const;
   const priorNetwork = olds.network ?? output?.network;
+  if (!sameRouter) {
+    // Public NAT allows one gateway per subnet range in a network and
+    // region, across all routers. A renamed router in the same place would
+    // be created while the old gateways still serve those ranges, and the
+    // create would fail, so the old router is deleted first. Egress through
+    // the gateways is down between the delete and the create.
+    const samePlace =
+      priorProject === news.project &&
+      priorRegion === news.region &&
+      priorNetwork !== undefined &&
+      resourcePath(priorNetwork) === resourcePath(news.network);
+    return samePlace && (news.nats ?? []).length > 0
+      ? ({ action: "replace", deleteFirst: true } as const)
+      : ({ action: "replace" } as const);
+  }
   if (!priorNetwork || resourcePath(priorNetwork) === resourcePath(news.network)) {
     return undefined;
   }

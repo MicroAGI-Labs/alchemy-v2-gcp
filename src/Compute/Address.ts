@@ -205,10 +205,14 @@ export const diffAddress = Effect.fn(function* (
   // The physical name is what `output` records. Pinning a generated name
   // (`name: <the live name>`) changes the props but not the address, and
   // must not be planned as a replacement of the address by itself.
+  // Project and region come from `output` first for the same reason: state
+  // recovered through `read` has attributes but no old props.
   const priorName = output?.name || olds.name;
+  const priorProject = output?.project || olds.project;
+  const priorRegion = output?.region || olds.region;
   const sameAddress =
-    (olds.project === undefined || olds.project === news.project) &&
-    (olds.region === undefined || olds.region === news.region) &&
+    (priorProject === undefined || priorProject === news.project) &&
+    (priorRegion === undefined || priorRegion === news.region) &&
     (news.name !== undefined
       ? priorName === undefined || priorName === news.name
       : olds.name === undefined);

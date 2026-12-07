@@ -60,6 +60,11 @@ describe("Address shapes", () => {
     expect(await Effect.runPromise(diffAddress(pinned, external, live))).toEqual({ action: "replace" });
     await expect(Effect.runPromise(diffAddress(external, { ...pinned, networkTier: "PREMIUM" }, live))).rejects.toThrow("Choose a new address name");
     expect(await Effect.runPromise(diffAddress({}, pinned))).toBeUndefined();
+    // Recovered state in another region or project is another address.
+    const placed = { ...live, project: "host", region: "europe-west4" };
+    expect(await Effect.runPromise(diffAddress({}, pinned, placed))).toBeUndefined();
+    expect(await Effect.runPromise(diffAddress({}, { ...pinned, region: "us-east1" }, placed))).toEqual({ action: "replace" });
+    expect(await Effect.runPromise(diffAddress({}, { ...pinned, project: "elsewhere" }, placed))).toEqual({ action: "replace" });
   });
 
   test("reconcile reuses the recovered name instead of generating a new one", () => {

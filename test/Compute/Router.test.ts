@@ -181,6 +181,11 @@ describe("Router replacement guard", () => {
     await expect(Effect.runPromise(diffRouter(generated, { ...desired, network: other }, live))).rejects.toThrow("Choose a new router name");
     // Recovered state with no old props still knows the live network.
     await expect(Effect.runPromise(diffRouter({}, { ...desired, network: other }, live))).rejects.toThrow("Choose a new router name");
+    // Recovered state in another region or project is another router.
+    const placed = { ...live, project: desired.project, region: desired.region };
+    expect(await Effect.runPromise(diffRouter({}, desired, placed))).toBeUndefined();
+    expect(await Effect.runPromise(diffRouter({}, { ...desired, region: "us-east1" }, placed))).toEqual({ action: "replace" });
+    expect(await Effect.runPromise(diffRouter({}, { ...desired, project: "elsewhere" }, placed))).toEqual({ action: "replace" });
     // No prior state at all: nothing to compare, the engine creates.
     expect(await Effect.runPromise(diffRouter({}, desired))).toBeUndefined();
   });

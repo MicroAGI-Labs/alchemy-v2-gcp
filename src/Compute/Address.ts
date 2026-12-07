@@ -83,7 +83,8 @@ export type AddressProps = {
    * Network Service Tier of an EXTERNAL address. Omitted means the
    * project's default tier. Every address assigned to one Cloud NAT
    * gateway must share a tier. Not applicable to INTERNAL addresses.
-   * Immutable — replace.
+   * Immutable — replace; an explicitly named address must also change
+   * its name, as for every other immutable field here.
    */
   networkTier?: "PREMIUM" | "STANDARD";
   /**
@@ -168,6 +169,41 @@ export const validateAddressProps = (news: AddressProps): string | undefined => 
   return undefined;
 };
 
+const ADDRESS_IMMUTABLE = [
+  "addressType",
+  "purpose",
+  "subnetwork",
+  "networkTier",
+  "address",
+] as const;
+
+/**
+ * Plan-time decision. A changed immutable field replaces the address, but
+ * a replacement that keeps the same project, region and explicit name
+ * would "create" the very address that already exists: `reconcile` finds
+ * it by name and reuses it unchanged, then the engine deletes the old
+ * generation — the same physical address. Refuse that and ask for a new
+ * name instead (same guard as `GCP.Network`).
+ */
+export const diffAddress = Effect.fn(function* (
+  olds: Partial<AddressProps>,
+  news: AddressProps,
+) {
+  if (somePropsAreDifferent(olds as AddressProps, news, ["project", "region", "name"])) {
+    return { action: "replace" } as const;
+  }
+  if (!somePropsAreDifferent(olds as AddressProps, news, [...ADDRESS_IMMUTABLE])) {
+    return undefined;
+  }
+  if (news.name !== undefined) {
+    return yield* Effect.fail(new Error(
+      `Address ${news.name}: addressType, purpose, subnetwork, networkTier and address are immutable. ` +
+      "Choose a new address name to replace an explicitly named address safely.",
+    ));
+  }
+  return { action: "replace" } as const;
+});
+
 /** Create payload, shared with unit tests to verify the internal/external shapes. */
 export const toAddressCreateBody = (
   news: AddressProps,
@@ -233,21 +269,7 @@ export const AddressProvider = () =>
         stables: ["name", "project", "region", "selfLink", "id", "address"],
         diff: Effect.fn(function* ({ news, olds = {} }) {
           if (!isResolved(news)) return undefined;
-          if (
-            somePropsAreDifferent(olds as AddressProps, news, [
-              "project",
-              "region",
-              "name",
-              "addressType",
-              "purpose",
-              "subnetwork",
-              "networkTier",
-              "address",
-            ])
-          ) {
-            return { action: "replace" } as const;
-          }
-          return undefined;
+          return yield* diffAddress(olds, news);
         }),
         reconcile: Effect.fn(function* ({ id, news, session }) {
           const invalid = validateAddressProps(news);

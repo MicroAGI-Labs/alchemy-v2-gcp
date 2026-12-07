@@ -14,17 +14,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the router's whole `nats` list and patches it in place; the tunables it
   models are always sent explicitly, so dropping a declared value resets it.
   Routers have no labels, so adoption is gated on the description marker, and
-  `read` finds a router by that marker when state has lost its generated name.
+  `read` finds a router by that marker, across every page of the region's
+  routers, when state has lost its generated name.
   BGP, interfaces and NAT rules are not modelled.
 - `Address`: reserved external addresses. `subnetwork` is now optional
   (still required for `INTERNAL`) and `networkTier` selects `PREMIUM` or
   `STANDARD`; the attributes include the observed `networkTier`. A changed
   tier replaces the address.
+- `Address` and `Router` refuse an immutable change that keeps the same
+  explicit name, project and region, and ask for a new name. A same-name
+  replacement would reuse the live resource unchanged and then delete it as
+  the old generation. For `Address` this now also covers the existing
+  immutable fields (`addressType`, `purpose`, `subnetwork`, `address`).
 - `NodePool` `networkConfig.enablePrivateNodes`: nodes with internal IP
   addresses only, regardless of the cluster default. Set at create and
   treated as immutable, like the pool's other topology: GKE can flip it in
   place but recreates every node, so a fixed-name pool refuses the change and
-  asks for a new name. The attributes include the observed value.
+  asks for a new name. Omitted means unmanaged, so removing a declaration
+  changes nothing. The attributes always record the observed value; state
+  written by an older version lacks it and is treated as unknown, with the
+  live check in `reconcile` deciding.
 
 ## 0.14.1 — 2026-11-20
 

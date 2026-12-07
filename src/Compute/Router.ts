@@ -5,6 +5,7 @@ import { deepEqual, isResolved, somePropsAreDifferent } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import {
   descriptionHasAlchemyMarker,
   gcpAlchemyDescription,
@@ -124,7 +125,10 @@ export type RouterProps = {
   name?: string;
   /** Free-form description, stored after the alchemy ownership marker. Mutable. */
   description?: string;
-  /** URL of the VPC network. Pass `network.selfLink`. Immutable — replace. */
+  /**
+   * URL of the VPC network. Pass `network.selfLink`. Immutable — replace;
+   * an explicitly named router must also change its name.
+   */
   network: string;
   /** Cloud NAT gateways on this router. Mutable in place; omitted means none. */
   nats?: ReadonlyArray<RouterNatProps>;
@@ -306,6 +310,33 @@ export const validateRouterNats = (
   return undefined;
 };
 
+/**
+ * Plan-time decision. Moving a router to another network replaces it, but
+ * a replacement that keeps the same project, region and explicit name
+ * would "create" the router that already exists: `reconcile` finds it by
+ * name and returns it unchanged, then the engine deletes the old
+ * generation — the same physical router and its gateways. Refuse that and
+ * ask for a new name instead (same guard as `GCP.Network`).
+ */
+export const diffRouter = Effect.fn(function* (
+  olds: Partial<RouterProps>,
+  news: RouterProps,
+) {
+  if (somePropsAreDifferent(olds as RouterProps, news, ["project", "region", "name"])) {
+    return { action: "replace" } as const;
+  }
+  if (olds.network === undefined || resourcePath(olds.network) === resourcePath(news.network)) {
+    return undefined;
+  }
+  if (news.name !== undefined) {
+    return yield* Effect.fail(new Error(
+      `Router ${news.name}: network is immutable. ` +
+      "Choose a new router name to replace an explicitly named router safely.",
+    ));
+  }
+  return { action: "replace" } as const;
+});
+
 export const RouterProvider = () =>
   Provider.effect(
     Router,
@@ -334,17 +365,7 @@ export const RouterProvider = () =>
         stables: ["name", "project", "region", "selfLink", "id", "network"],
         diff: Effect.fn(function* ({ news, olds = {} }) {
           if (!isResolved(news)) return undefined;
-          if (
-            somePropsAreDifferent(olds as RouterProps, news, [
-              "project",
-              "region",
-              "name",
-              "network",
-            ])
-          ) {
-            return { action: "replace" } as const;
-          }
-          return undefined;
+          return yield* diffRouter(olds, news);
         }),
         reconcile: Effect.fn(function* ({ id, news, session }) {
           const invalid = validateRouterNats(news.nats);
@@ -440,15 +461,14 @@ export const RouterProvider = () =>
             // per-instance suffix that lived only in state, so probing a
             // freshly generated name can never hit. Scan the region's
             // routers for our description marker instead.
-            const page = yield* listRouters({ project, region }).pipe(
-              Effect.catchTag("NotFound", () =>
-                Effect.succeed(undefined as compute.RouterList | undefined),
-              ),
-              Effect.catchTag("Forbidden", () =>
-                Effect.succeed(undefined as compute.RouterList | undefined),
-              ),
+            // `.items` follows nextPageToken, so a router on a later page
+            // is still found rather than re-created under a new name.
+            const candidates = yield* listRouters.items({ project, region }).pipe(
+              Stream.runCollect,
+              Effect.catchTag("NotFound", () => Effect.succeed([] as compute.Router[])),
+              Effect.catchTag("Forbidden", () => Effect.succeed([] as compute.Router[])),
             );
-            for (const candidate of page?.items ?? []) {
+            for (const candidate of candidates) {
               if (yield* descriptionHasAlchemyMarker(id, candidate.description)) {
                 observed = candidate;
                 break;

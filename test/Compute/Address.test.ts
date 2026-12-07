@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import * as Effect from "effect/Effect";
 import {
-  toAddressAttributes, toAddressCreateBody, validateAddressProps,
+  diffAddress, toAddressAttributes, toAddressCreateBody, validateAddressProps,
   type AddressProps,
 } from "../../src/Compute/Address.ts";
 
@@ -36,6 +37,19 @@ describe("Address shapes", () => {
     expect(validateAddressProps({ project: "p", region: "r" })).toContain("subnetwork is required");
     expect(validateAddressProps({ ...internal, networkTier: "STANDARD" })).toContain("networkTier");
     expect(validateAddressProps({ ...external, purpose: "GCE_ENDPOINT" })).toContain("purpose");
+  });
+
+  test("immutable changes replace a generated name and refuse a fixed one", async () => {
+    const named: AddressProps = { ...external, name: "egress" };
+    expect(await Effect.runPromise(diffAddress(named, named))).toBeUndefined();
+    expect(await Effect.runPromise(diffAddress(named, { ...named, labels: { team: "infra" } }))).toBeUndefined();
+    // A same-name replace would reuse the live address unchanged and then
+    // delete it as the old generation.
+    await expect(Effect.runPromise(diffAddress(named, { ...named, networkTier: "PREMIUM" }))).rejects.toThrow("Choose a new address name");
+    await expect(Effect.runPromise(diffAddress({ ...internal, name: "psc" }, { ...internal, name: "psc", address: "10.0.16.6" }))).rejects.toThrow("Choose a new address name");
+    expect(await Effect.runPromise(diffAddress(named, { ...named, name: "egress-premium", networkTier: "PREMIUM" }))).toEqual({ action: "replace" });
+    expect(await Effect.runPromise(diffAddress(named, { ...named, region: "europe-west1" }))).toEqual({ action: "replace" });
+    expect(await Effect.runPromise(diffAddress(external, { ...external, networkTier: "PREMIUM" }))).toEqual({ action: "replace" });
   });
 
   test("attributes surface the observed tier", () => {

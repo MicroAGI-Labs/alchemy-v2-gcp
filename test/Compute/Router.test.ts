@@ -10,7 +10,7 @@ import * as Redacted from "effect/Redacted";
 import * as HttpClient from "effect/unstable/http/HttpClient";
 import * as HttpClientResponse from "effect/unstable/http/HttpClientResponse";
 import {
-  Router, RouterProvider, routerNatsMatch, toRouterNatBody, validateRouterNats,
+  Router, RouterProvider, diffRouter, routerNatsMatch, toRouterNatBody, validateRouterNats,
   type RouterNatProps, type RouterProps,
 } from "../../src/Compute/Router.ts";
 
@@ -149,6 +149,26 @@ describe("Router NAT validation", () => {
   });
 });
 
+describe("Router replacement guard", () => {
+  const other = "projects/host/global/networks/other";
+  test("an unchanged or equivalently spelled network is not a change", async () => {
+    expect(await Effect.runPromise(diffRouter(desired, desired))).toBeUndefined();
+    expect(await Effect.runPromise(diffRouter(desired, { ...desired, network: `${api}${desired.network}` }))).toBeUndefined();
+    expect(await Effect.runPromise(diffRouter(desired, { ...desired, nats: [] }))).toBeUndefined();
+  });
+
+  test("a new identity replaces", async () => {
+    expect(await Effect.runPromise(diffRouter(desired, { ...desired, name: "egress-router-2", network: other }))).toEqual({ action: "replace" });
+    expect(await Effect.runPromise(diffRouter(desired, { ...desired, region: "europe-west1" }))).toEqual({ action: "replace" });
+    expect(await Effect.runPromise(diffRouter({ ...desired, name: undefined }, { ...desired, name: undefined, network: other }))).toEqual({ action: "replace" });
+  });
+
+  test("moving a fixed-name router to another network is refused", async () => {
+    // A same-name replace would reuse the live router and then delete it.
+    await expect(Effect.runPromise(diffRouter(desired, { ...desired, network: other }))).rejects.toThrow("Choose a new router name");
+  });
+});
+
 describe("Router HTTP lifecycle", () => {
   test("creates once, stays idle when converged, patches drift, gates adoption and deletes idempotently", async () => {
     let live: compute.Router | undefined;
@@ -191,7 +211,12 @@ describe("Router HTTP lifecycle", () => {
         return respond({ name: "delete", status: "PENDING" });
       }
       expect(request.method).toBe("GET");
-      if (request.url.endsWith("/routers")) return respond({ items: live ? [live] : [] });
+      // The list is paged: an unrelated router first, ours on the second page.
+      if (request.url.endsWith("/routers")) return respond({ items: [{ name: "someone-elses", description: "hand made" }], nextPageToken: "p2" });
+      if (request.url.includes("/routers?")) {
+        expect(request.url).toContain("pageToken=p2");
+        return respond({ items: live ? [live] : [] });
+      }
       return live ? respond(live) : respond({ error: { code: 404, status: "NOT_FOUND", message: "Missing router" } }, { status: 404 });
     }));
     const writes = () => requests.filter((r) => r.method !== "GET").map((r) => r.method);
@@ -212,7 +237,7 @@ describe("Router HTTP lifecycle", () => {
       expect(yield* provider.reconcile({ ...input, olds: desired, output: created })).toEqual(created);
       expect(writes()).toEqual(["POST"]);
       expect(yield* provider.diff!({ ...input, olds: desired, output: created, oldBindings: [], newBindings: [] })).toBeUndefined();
-      expect(yield* provider.diff!({ ...input, olds: desired, news: { ...desired, network: "projects/host/global/networks/other" }, output: created, oldBindings: [], newBindings: [] })).toEqual({ action: "replace" });
+      expect(String(yield* provider.diff!({ ...input, olds: desired, news: { ...desired, network: "projects/host/global/networks/other" }, output: created, oldBindings: [], newBindings: [] }).pipe(Effect.flip))).toContain("Choose a new router name");
 
       // A gateway added out of band is removed; the whole list is owned.
       live!.nats = [...live!.nats!, { name: "manual", natIpAllocateOption: "AUTO_ONLY" }];
@@ -238,7 +263,7 @@ describe("Router HTTP lifecycle", () => {
       expect(Unowned.is(yield* provider.read!({ ...base, olds: grown, output: updated } as never))).toBe(false);
       const recovered = yield* provider.read!({ ...base, olds: { project: "host", region: "europe-west4" }, output: undefined } as never);
       expect(recovered).toMatchObject({ name: "egress-router", id: "42" });
-      expect(requests.at(-1)?.url.endsWith("/routers")).toBe(true);
+      expect(requests.at(-1)?.url).toContain("pageToken=p2");
       live!.description = "made by hand";
       expect(Unowned.is(yield* provider.read!({ ...base, olds: grown, output: updated } as never))).toBe(true);
       expect(yield* provider.read!({ ...base, olds: { project: "host", region: "europe-west4" }, output: undefined } as never)).toBeUndefined();

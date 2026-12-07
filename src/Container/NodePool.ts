@@ -78,8 +78,10 @@ export type NodePoolProps = {
      * cluster default. Such nodes reach the internet only through Cloud NAT
      * on their subnet ({@link Router} `nats`), and in a Shared VPC the
      * subnet needs Private Google Access. Mixed private/public pools need a
-     * Private Service Connect control plane. Omitted means the cluster
-     * default. Treated as immutable here: GKE can flip it in place, but that
+     * Private Service Connect control plane. Omitted means unmanaged: a new
+     * pool follows the cluster default and an existing pool keeps whatever
+     * it has, so removing a declared value never changes or replaces the
+     * pool. Treated as immutable here: GKE can flip it in place, but that
      * recreates every node, so change the pool name instead.
      */
     enablePrivateNodes?: boolean;
@@ -235,7 +237,11 @@ export type NodePoolAttributes = {
     acceleratorNetworkProfile?: string;
     additionalNodeNetworkConfigs?: ReadonlyArray<cont.AdditionalNodeNetworkConfig>;
     subnetwork?: string;
-    /** Whether the pool's nodes have internal IP addresses only. */
+    /**
+     * Whether the pool's nodes have internal IP addresses only. Always
+     * recorded since 0.15.0; absent only in state written by an older
+     * version, where it means "not known", never "public".
+     */
     enablePrivateNodes?: boolean;
   };
 };
@@ -510,7 +516,9 @@ export const toNodePoolAttributes = (
       ...(pool.networkConfig.subnetwork ? { subnetwork: pool.networkConfig.subnetwork } : {}),
       ...(pool.networkConfig.acceleratorNetworkProfile ? { acceleratorNetworkProfile: pool.networkConfig.acceleratorNetworkProfile } : {}),
       ...(pool.networkConfig.additionalNodeNetworkConfigs ? { additionalNodeNetworkConfigs: pool.networkConfig.additionalNodeNetworkConfigs } : {}),
-      ...(pool.networkConfig.enablePrivateNodes !== undefined ? { enablePrivateNodes: pool.networkConfig.enablePrivateNodes } : {}),
+      // The API omits a false value. Record it explicitly so an absent
+      // attribute can only mean state from before this field existed.
+      enablePrivateNodes: pool.networkConfig.enablePrivateNodes ?? false,
     },
   } : {}),
 });
@@ -559,9 +567,12 @@ export const nodePoolTopologyDrift = (
     normalizedNodeNetworks(observed.networkConfig?.additionalNodeNetworkConfigs, observed.networkConfig?.subnetwork),
     normalizedNodeNetworks(news.networkConfig.additionalNodeNetworkConfigs, observed.networkConfig?.subnetwork),
   ) ? ["networkConfig.additionalNodeNetworkConfigs"] : []),
-  // The API omits a false value, so an absent observation means public nodes.
+  // Attributes always record this value; an absent one is state persisted
+  // before the field existed and is no evidence either way. `reconcile`
+  // re-runs this check against a fresh observation before mutating.
   ...(news.networkConfig?.enablePrivateNodes !== undefined &&
-    (observed.networkConfig?.enablePrivateNodes ?? false) !== news.networkConfig.enablePrivateNodes
+    observed.networkConfig?.enablePrivateNodes !== undefined &&
+    observed.networkConfig.enablePrivateNodes !== news.networkConfig.enablePrivateNodes
     ? ["networkConfig.enablePrivateNodes"] : []),
 ];
 
@@ -576,22 +587,25 @@ const observedTopologyMatches = (observed: NodePoolAttributes, news: NodePoolPro
     normalizedNodeNetworks(observed.networkConfig?.additionalNodeNetworkConfigs, observed.networkConfig?.subnetwork),
     normalizedNodeNetworks(news.networkConfig?.additionalNodeNetworkConfigs, observed.networkConfig?.subnetwork),
   )) &&
-  // An undeclared value follows the cluster default, so any observation fits.
+  // An undeclared value is unmanaged, so any observation fits. A declared one
+  // needs positive evidence, which pre-0.15 state does not carry.
   (news.networkConfig?.enablePrivateNodes === undefined ||
-    (observed.networkConfig?.enablePrivateNodes ?? false) === news.networkConfig.enablePrivateNodes);
+    observed.networkConfig?.enablePrivateNodes === news.networkConfig.enablePrivateNodes);
 
-// Without a declaration the pool follows the cluster default, which the props
-// cannot see; compare declarations as "false unless stated" so that spelling
-// out `false` on an existing public pool is not a change. With live output and
-// a declared value, `nodePoolTopologyDrift` is the authority instead.
+// An undeclared value is unmanaged (removing a declaration changes nothing),
+// and the props cannot see the cluster default an undeclared pool was created
+// with. So a declaration is judged against the live pool, never against the
+// old props: with output, `nodePoolTopologyDrift` is the authority, and state
+// from before 0.15.0 (no recorded value) defers to the live check in
+// `reconcile`. Only a pool with no output at all — an interrupted create —
+// falls back to comparing what the two declarations asked for.
 const privateNodesDeclarationChanged = (
   olds: Partial<NodePoolProps>,
   news: NodePoolProps,
   output: NodePoolAttributes | undefined,
 ) =>
-  output !== undefined && news.networkConfig?.enablePrivateNodes !== undefined
-    ? false
-    : (olds.networkConfig?.enablePrivateNodes ?? false) !== (news.networkConfig?.enablePrivateNodes ?? false);
+  news.networkConfig?.enablePrivateNodes !== undefined && output === undefined &&
+  (olds.networkConfig?.enablePrivateNodes ?? false) !== news.networkConfig.enablePrivateNodes;
 
 const validateNodeNetworks = (news: NodePoolProps) =>
   news.networkConfig?.acceleratorNetworkProfile && news.networkConfig.additionalNodeNetworkConfigs?.length
@@ -633,10 +647,7 @@ export const diffNodePoolTopology = Effect.fn(function* (
     // than replacing it or blocking recovery on the stale attempted topology.
     if (output?.name === news.name && output.project === news.project &&
       output.location === news.location && output.clusterName === news.clusterName &&
-      observedTopologyMatches(output, news) &&
-      // Dropping a declared `enablePrivateNodes: true` hands the pool back to
-      // the cluster default; the live pool cannot vouch for that.
-      !privateNodesDeclarationChanged(olds, news, output)) return { action: "update" } as const;
+      observedTopologyMatches(output, news)) return { action: "update" } as const;
     return yield* Effect.fail(new Error(
       "NodePool: placementPolicy, acceleratorNetworkProfile, additional node networks, and enablePrivateNodes are immutable. " +
       "Choose a new pool name to replace an explicitly named pool safely.",
@@ -886,7 +897,7 @@ export const NodePoolProvider = () =>
           // be repaired by updating immutable topology. Fail before mutations.
           if (nodePoolTopologyDrift(observed, news).length > 0) {
             return yield* Effect.fail(new Error(
-              "NodePool: existing pool has incompatible immutable placement or accelerator networking. " +
+              "NodePool: existing pool has incompatible immutable placement, accelerator networking or enablePrivateNodes. " +
               "Choose a new pool name instead of reusing the existing pool.",
             ));
           }

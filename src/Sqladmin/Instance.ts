@@ -65,6 +65,7 @@ import { reshapeBadRequest, validateInstanceName } from "./Validation.ts";
  *     ipConfiguration: {
  *       ipv4Enabled: false,
  *       privateNetwork: hostVpc.selfLink,
+ *       sslMode: "ENCRYPTED_ONLY",
  *     },
  *     backupConfiguration: { enabled: true, pointInTimeRecoveryEnabled: true },
  *   },
@@ -166,7 +167,29 @@ export type SqlInstanceProps = {
        * reach the private IP over Google's backbone. Mutable via `patch`.
        */
       enablePrivatePathForGoogleCloudServices?: boolean;
-      /** Require SSL/TLS on all connections. Mutable via `patch`. */
+      /**
+       * Which connections the instance accepts. Mutable via `patch`,
+       * without a restart; a change applies to new connections only.
+       *
+       * - `ENCRYPTED_ONLY`: TLS required, no client certificate needed.
+       * - `TRUSTED_CLIENT_CERTIFICATE_REQUIRED`: TLS plus a valid client
+       *   certificate.
+       * - `ALLOW_UNENCRYPTED_AND_ENCRYPTED`: plaintext allowed.
+       *
+       * The Cloud SQL Auth Proxy and connectors work in every mode. Omitted
+       * means unmanaged: the live mode is left as it is, so removing a
+       * declared value does not reset it.
+       * @see https://cloud.google.com/sql/docs/postgres/configure-ssl-instance
+       */
+      sslMode?:
+        | "ALLOW_UNENCRYPTED_AND_ENCRYPTED"
+        | "ENCRYPTED_ONLY"
+        | "TRUSTED_CLIENT_CERTIFICATE_REQUIRED";
+      /**
+       * Legacy flag, superseded by `sslMode`. On Postgres and MySQL `true`
+       * also requires a valid client certificate, so it is not the same as
+       * `sslMode: "ENCRYPTED_ONLY"`. Mutable via `patch`.
+       */
       requireSsl?: boolean;
     };
     /** Backup window + retention settings. Mutable via `patch`. */
@@ -300,7 +323,7 @@ const toAttributes = (
  * stanza diff: server-injected defaults aren't overwritten by an
  * `undefined` from us.
  */
-const toSettingsBody = (
+export const toSettingsBody = (
   s: SqlInstanceProps["settings"],
   userLabels: Record<string, string>,
   settingsVersion?: string,
@@ -333,6 +356,9 @@ const toSettingsBody = (
                 enablePrivatePathForGoogleCloudServices:
                   s.ipConfiguration.enablePrivatePathForGoogleCloudServices,
               }
+            : {}),
+          ...(s.ipConfiguration.sslMode !== undefined
+            ? { sslMode: s.ipConfiguration.sslMode }
             : {}),
           ...(s.ipConfiguration.requireSsl !== undefined
             ? { requireSsl: s.ipConfiguration.requireSsl }
